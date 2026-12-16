@@ -337,3 +337,11 @@ export const readingChallenges = pgTable('reading_challenges', {
 export const challengeParticipants = pgTable('challenge_participants', {
     id: uuid('id').defaultRandom().primaryKey(), challengeId: uuid('challenge_id').notNull().references(() => readingChallenges.id, { onDelete: 'cascade' }), userId: uuid('user_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }), progress: integer('progress').default(0).notNull(), joinedAt: timestamp('joined_at', { withTimezone: true }).defaultNow().notNull(), updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [unique('unq_challenge_participant').on(table.challengeId, table.userId)])
+
+// Catalogue snapshot imported from the BoiPoka master catalog CSV
+// (scripts/import-catalog.ts). Powers the book picker / search /
+// recommendations in /api/boipoka — no external Boipoka server needed.
+// Refreshed by re-running the import (table is truncated first).
+export const catalogBooks = pgTable('catalog_books', {
+    id: uuid('id').defaultRandom().primaryKey(), title: text('title').notNull(), author: text('author'), publisher: text('publisher'), subject: text('subject'), price: integer('price'), imageUrl: text('image_url'), createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [index('idx_catalog_books_title').on(table.title), index('idx_catalog_books_author').on(table.author)])
