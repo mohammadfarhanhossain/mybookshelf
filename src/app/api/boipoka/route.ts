@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
 
-const BOIPOKA_BASE_URL = process.env.BOIPOKA_AI_URL || "http://127.0.0.1:5003"
+const BOIPOKA_BASE_URL = process.env.BOIPOKA_AI_URL || "http://127.0.0.1:5000"
 
 export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
