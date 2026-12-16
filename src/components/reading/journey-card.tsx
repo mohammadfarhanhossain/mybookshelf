@@ -17,8 +17,10 @@ import {
     X,
     Ban,
     CheckCircle,
-    PlayCircle
+    PlayCircle,
+    Sparkles
 } from "lucide-react"
+import { JourneyAiInsightsDialog } from "./journey-ai-insights-dialog"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
@@ -70,6 +72,7 @@ export function JourneyCard({ journey, isActive, isOwner, onSelect, onRefresh }:
     const [completeReview, setCompleteReview] = useState('')
     const [isCompleting, setIsCompleting] = useState(false)
     const [isResuming, setIsResuming] = useState(false)
+    const [showAiInsights, setShowAiInsights] = useState(false)
 
     const handleDelete = async () => {
         setIsDeleting(true)
@@ -345,6 +348,17 @@ export function JourneyCard({ journey, isActive, isOwner, onSelect, onRefresh }:
                                 </Button>
                             )}
 
+                            {/* AI Reading Insights */}
+                            <Button
+                                variant="outline"
+                                size="sm"
+                                className="border-primary/40 text-primary hover:bg-primary/5 hover:text-primary gap-1"
+                                onClick={() => setShowAiInsights(true)}
+                            >
+                                <Sparkles className="h-3.5 w-3.5" />
+                                AI Insights
+                            </Button>
+
                             {/* Delete button */}
                             <AlertDialog>
                                 <AlertDialogTrigger asChild>
@@ -463,6 +477,14 @@ export function JourneyCard({ journey, isActive, isOwner, onSelect, onRefresh }:
                     </DialogFooter>
                 </DialogContent>
             </Dialog>
+
+            {/* AI Insights Dialog */}
+            <JourneyAiInsightsDialog
+                journeyId={journey.id}
+                bookTitle={journey.book?.title}
+                open={showAiInsights}
+                onOpenChange={setShowAiInsights}
+            />
         </>
     )
 }

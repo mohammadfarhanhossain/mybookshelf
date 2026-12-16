@@ -3,22 +3,24 @@ import { Plus } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Separator } from "@/components/ui/separator"
-import { createClient, getUserWithProfile } from "@/lib/supabase/server"
+import { getUserWithProfile } from "@/lib/supabase/server"
+import { db } from "@/lib/db"
+import { books as neonBooks } from "@/lib/db/schema"
+import { eq, desc } from "drizzle-orm"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { BooksClientWrapper } from "@/components/books/books-client-wrapper"
+import { ImportLibraryDialog } from "@/components/books/import-library-dialog"
 
 export default async function BooksPage() {
-    const supabase = await createClient()
     const userWithProfile = await getUserWithProfile()
 
-    // Fetch all books for the current user
-    const { data: books } = await supabase
-        .from('books')
-        .select('*')
-        .eq('user_id', userWithProfile?.id || '')
-        .order('created_at', { ascending: false })
-
-    const booksList = books || []
+    const books = userWithProfile ? await db.select().from(neonBooks)
+        .where(eq(neonBooks.userId, userWithProfile.id)).orderBy(desc(neonBooks.createdAt)) : []
+    const booksList = books.map((b) => ({
+        ...b, user_id: b.userId, cover_image: b.coverImage, ownership_status: b.ownershipStatus,
+        reading_status: b.readingStatus, lending_status: b.lendingStatus, created_at: b.createdAt,
+        updated_at: b.updatedAt, publication_year: b.publicationYear,
+    }))
 
     // Group books by status
     const ownedBooks = booksList.filter((b: any) => b.ownership_status === 'owned')
@@ -38,6 +40,7 @@ export default async function BooksPage() {
                     </p>
                 </div>
                 <div className="flex items-center gap-2">
+                    <ImportLibraryDialog />
                     <Button size="sm" asChild className="h-9 gap-1">
                         <Link href="/dashboard/books/add">
                             <Plus className="h-3.5 w-3.5" />

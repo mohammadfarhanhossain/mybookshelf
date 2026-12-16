@@ -11,22 +11,24 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Separator } from "@/components/ui/separator"
-import { createClient, getUserWithProfile } from "@/lib/supabase/server"
+import { getUserWithProfile } from "@/lib/supabase/server"
+import { db } from "@/lib/db"
+import { books as neonBooks } from "@/lib/db/schema"
+import { eq, desc } from "drizzle-orm"
 import { BookCard } from "@/components/books/book-card"
 import { RecentActivity } from "@/components/dashboard/recent-activity"
+import { ReadingStreakChallengeCard } from "@/components/dashboard/reading-streak-challenge"
 
 export default async function BooksPage() {
-    const supabase = await createClient()
     const userWithProfile = await getUserWithProfile()
 
-    // Fetch books for the current user
-    const { data: books } = await supabase
-        .from('books')
-        .select('*')
-        .eq('user_id', userWithProfile?.id || '')
-        .order('created_at', { ascending: false })
-
-    const booksList = books || []
+    const books = userWithProfile ? await db.select().from(neonBooks)
+        .where(eq(neonBooks.userId, userWithProfile.id)).orderBy(desc(neonBooks.createdAt)) : []
+    const booksList = books.map((b) => ({
+        ...b, user_id: b.userId, cover_image: b.coverImage, ownership_status: b.ownershipStatus,
+        reading_status: b.readingStatus, lending_status: b.lendingStatus, created_at: b.createdAt,
+        updated_at: b.updatedAt,
+    }))
 
     return (
         <div className="flex flex-col gap-8">
@@ -52,6 +54,9 @@ export default async function BooksPage() {
                     </div>
                 </div>
             </div>
+
+            {/* Reading Streak & Challenge */}
+            <ReadingStreakChallengeCard />
 
             <div className="flex items-center justify-between mt-4">
                 <div>

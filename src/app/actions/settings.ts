@@ -1,7 +1,10 @@
 "use server"
 
-import { createClient, getUser } from "@/lib/supabase/server"
+import { getUser } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
+import { db } from "@/lib/db"
+import { profiles } from "@/lib/db/schema"
+import { eq } from "drizzle-orm"
 
 export async function updateProfile(data: any) {
     try {
@@ -10,23 +13,14 @@ export async function updateProfile(data: any) {
             throw new Error("Unauthorized")
         }
 
-        const supabase = await createClient()
-
-        const { error } = await supabase
-            .from('profiles')
-            .update({
-                full_name: data.full_name,
-                profile_picture: data.profile_picture,
-                bio: data.bio,
-                location: data.location,
-                favorite_genre: data.favorite_genre,
-            })
-            .eq('id', user.id)
-
-        if (error) {
-            console.error("Supabase error:", error)
-            throw new Error("Failed to update profile")
-        }
+        await db.update(profiles).set({
+            fullName: data.full_name,
+            profilePicture: data.profile_picture || null,
+            bio: data.bio || null,
+            location: data.location || null,
+            favoriteGenre: data.favorite_genre || null,
+            updatedAt: new Date(),
+        }).where(eq(profiles.id, user.id))
 
         revalidatePath("/dashboard/settings")
         return { success: true }
@@ -49,23 +43,7 @@ export async function updatePrivacySettings(data: {
             throw new Error("Unauthorized")
         }
 
-        const supabase = await createClient()
-
-        const { error } = await supabase
-            .from('profiles')
-            .update({
-                profile_visibility: data.profile_visibility,
-                show_reading_activity: data.show_reading_activity,
-                show_lending_history: data.show_lending_history,
-                show_collections: data.show_collections,
-                allow_messages_from: data.allow_messages_from,
-            })
-            .eq('id', user.id)
-
-        if (error) {
-            console.error("Supabase error:", error)
-            throw new Error("Failed to update privacy settings")
-        }
+        await db.update(profiles).set({ profileVisibility: data.profile_visibility, showReadingActivity: data.show_reading_activity, showLendingHistory: data.show_lending_history, showCollections: data.show_collections, allowMessagesFrom: data.allow_messages_from, updatedAt: new Date() }).where(eq(profiles.id, user.id))
 
         revalidatePath("/dashboard/settings")
         return { success: true }
@@ -86,21 +64,7 @@ export async function updateReadingPreferences(data: {
             throw new Error("Unauthorized")
         }
 
-        const supabase = await createClient()
-
-        const { error } = await supabase
-            .from('profiles')
-            .update({
-                yearly_goal: data.yearly_goal,
-                favorite_authors: data.favorite_authors,
-                reading_interests: data.reading_interests,
-            })
-            .eq('id', user.id)
-
-        if (error) {
-            console.error("Supabase error:", error)
-            throw new Error("Failed to update reading preferences")
-        }
+        await db.update(profiles).set({ yearlyGoal: data.yearly_goal, favoriteAuthors: data.favorite_authors, readingInterests: data.reading_interests, updatedAt: new Date() }).where(eq(profiles.id, user.id))
 
         revalidatePath("/dashboard/settings")
         return { success: true }
@@ -119,19 +83,7 @@ export async function updateNotificationSettings(data: {
             throw new Error("Unauthorized")
         }
 
-        const supabase = await createClient()
-
-        const { error } = await supabase
-            .from('profiles')
-            .update({
-                email_notifications: data.email_notifications,
-            })
-            .eq('id', user.id)
-
-        if (error) {
-            console.error("Supabase error:", error)
-            throw new Error("Failed to update notification settings")
-        }
+        await db.update(profiles).set({ emailNotifications: data.email_notifications, updatedAt: new Date() }).where(eq(profiles.id, user.id))
 
         revalidatePath("/dashboard/settings")
         return { success: true }
@@ -141,6 +93,13 @@ export async function updateNotificationSettings(data: {
     }
 }
 
+const PROFILE_SELECT_COLUMNS = `
+    id, email, username, full_name, profile_picture, bio, location,
+    favorite_genre, email_notifications, dark_mode, language,
+    default_lending_period, yearly_goal, current_year_count,
+    profile_visibility, created_at, updated_at
+`
+
 export async function getProfile() {
     try {
         const user = await getUser()
@@ -148,20 +107,8 @@ export async function getProfile() {
             return null
         }
 
-        const supabase = await createClient()
-
-        const { data: profile, error } = await supabase
-            .from('profiles')
-            .select('*')
-            .eq('id', user.id)
-            .single()
-
-        if (error) {
-            console.error("Supabase error:", error)
-            return null
-        }
-
-        return profile
+        const [profile] = await db.select().from(profiles).where(eq(profiles.id, user.id)).limit(1)
+        return profile || null
     } catch (error) {
         console.error("Failed to get profile:", error)
         return null

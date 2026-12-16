@@ -85,31 +85,31 @@ MyBookshelf is a personal library and social reading app. Users can:
 
 Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql`.
 
-- [ ] **P0-1 Review privacy does nothing**
+- [x] **P0-1 Review privacy does nothing**
   - **Why:** the policy `"Anyone can view book reviews" ... USING (true)` was never dropped. Postgres ORs policies together, so the privacy policies added in `017` have no effect and every review is public.
   - **Where:** `supabase/migrations/001_social_features.sql:556`
   - **How:** `DROP POLICY IF EXISTS "Anyone can view book reviews" ON book_reviews;`
   - **Done when:** user B cannot read user A's private review, but can still read A's public ones.
 
-- [ ] **P0-2 `journey_stats_view` exposes private data to signed-out users**
+- [x] **P0-2 `journey_stats_view` exposes private data to signed-out users**
   - **Why:** the view is granted to `anon` and runs with its owner's rights, so it skips RLS and shows private journeys, reviews and ratings.
   - **Where:** `018_enhance_reading_sessions.sql:86`, `019_add_note_type_to_thoughts.sql:125`
   - **How:** `ALTER VIEW public.journey_stats_view SET (security_invoker = true);` and `REVOKE ALL ON public.journey_stats_view FROM anon;`
   - **Done when:** an anonymous select is refused, and owners still see their own stats.
 
-- [ ] **P0-3 Any signed-in user can create a notification for any other user**
+- [x] **P0-3 Any signed-in user can create a notification for any other user**
   - **Why:** the policy is `FOR INSERT WITH CHECK (true)`.
   - **Where:** `009_enhance_notifications.sql:14-16`
   - **How:** limit inserts to rows where `related_user_id = (select auth.uid())`. Alternatively, move notification creation into a `SECURITY DEFINER` SQL function and call it from actions such as `src/app/actions/borrow.ts:80`.
   - **Done when:** a third user cannot create a notification for someone else, and the app's own notifications (borrow, mentions, friend requests) still arrive.
 
-- [ ] **P0-4 Conversations are open to anyone**
+- [x] **P0-4 Conversations are open to anyone**
   - **Why:** anyone can insert a conversation (`WITH CHECK (true)`), and `conversation_participants` has no INSERT policy at all.
   - **Where:** `001_social_features.sql:598`
   - **How:** require the creator to be `auth.uid()`. Add a participants INSERT policy that allows only the conversation's creator, or a user adding themselves.
   - **Done when:** starting a DM still works, and adding yourself to someone else's conversation fails.
 
-- [ ] **P0-5 Search input can change the database filter**
+- [x] **P0-5 Search input can change the database filter**
   - **Why:** user text is inserted straight into PostgREST `.or()` strings, so characters such as `,` `(` `)` can add filters or break the query.
   - **Where:**
     - free text: `src/app/actions/search.ts:28`, `clubs.ts:325`, `social.ts:341`, `social.ts:357`, `social.ts:585`, `discover.ts:72`, `discover.ts:191`, `discover.ts:196`, `book.ts:82`
@@ -117,13 +117,13 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
   - **How:** add one helper to `src/lib/utils.ts` that escapes or strips `, ( ) * % \` and use it on every free-text value. Check that IDs are UUIDs with zod (`z.uuid()`).
   - **Done when:** searching for `a,user_id.eq.x` returns ordinary results and no error.
 
-- [ ] **P0-6 Confirm who can read profiles and books**
+- [x] **P0-6 Confirm who can read profiles and books**
   - **Why:** in the migration files, RLS lets only the owner read profiles and books, yet people search and discover read other users' rows. Either the live database has extra policies (drift) or those features are quietly broken.
   - **Where:** `001_create_profiles.sql:25`, `002_create_books.sql:63`; the features at `social.ts:341` and `discover.ts:72`
   - **How:** list the live policies in the Supabase dashboard (or with `select * from pg_policies`). Write a migration so the files match the intended visibility, respecting each profile's privacy settings.
   - **Done when:** the files and the live database agree, and search and discover work for a normal user.
 
-- [ ] **P0-7 Small API fixes**
+- [x] **P0-7 Small API fixes**
   - **Where and how:**
     - `src/app/api/auth/register/route.ts`: the username is the email prefix plus `random(1000)`, which can collide. Append a short random ID or retry on a unique-constraint error, and stop returning raw error messages to the client.
     - `src/app/api/isbn/route.ts`: check that the ISBN is 10 or 13 digits (`X` allowed) before building outside URLs.
@@ -133,7 +133,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
 
 ## P1 — Performance
 
-- [ ] **P1-1 Add missing indexes**
+- [x] **P1-1 Add missing indexes**
   - **Why:** RLS checks and joins on these columns scan whole tables.
   - **How:** create one migration, `021_indexes.sql`, using `CREATE INDEX IF NOT EXISTS`.
     - **Add:**
@@ -146,7 +146,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
       - low-value indexes on columns with few distinct values: `idx_reading_journeys_status`, `idx_reading_journeys_visibility`, `idx_posts_type`, `idx_notifications_category`, `idx_reading_thoughts_note_type`.
   - **Done when:** `EXPLAIN ANALYZE` on the main page queries shows index scans.
 
-- [ ] **P1-2 Remove N+1 query loops**
+- [x] **P1-2 Remove N+1 query loops**
   - **Why:** these loops run one query per row, so pages get slower as data grows.
   - **Where:**
     - `src/app/actions/messaging.ts:45` (3 queries per conversation), `:127` and `:479`;
@@ -156,7 +156,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
   - **How:** use Supabase embedded selects, e.g. `select('id, name, members:book_club_members(count)')`, or a SQL function called with `.rpc()`. Replace the mention loop with a single bulk `insert([...])`.
   - **Done when:** each page runs a fixed number of queries, whatever the number of rows.
 
-- [ ] **P1-3 Paginate every list and select only needed columns**
+- [x] **P1-3 Paginate every list and select only needed columns**
   - **Where:**
     - unbounded loads: `src/app/dashboard/books/page.tsx:15`, `src/app/dashboard/page.tsx:24`, `src/app/dashboard/wishlist/page.tsx:15`, `src/app/actions/search.ts:21`;
     - list actions in `collection.ts`, `lending.ts`, `reading-sessions.ts`, `reviews.ts` and `settings.ts`;
@@ -164,17 +164,17 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
   - **How:** use `.range(from, to)` on the server and the existing `src/hooks/use-infinite-scroll.ts` on the client. Name the columns each query needs.
   - **Done when:** a user with 5,000 books loads the books page as fast as a user with 50.
 
-- [ ] **P1-4 Do aggregation in SQL, not JavaScript**
+- [x] **P1-4 Do aggregation in SQL, not JavaScript**
   - **Where:** `src/app/actions/analytics.ts:14`, `:22` and `:40`; the genre list at `search.ts:107`, which loads every book to find distinct genres.
   - **How:** SQL views or functions that return totals and counts, called with `.rpc()`.
   - **Done when:** the analytics page fetches only aggregated rows.
 
-- [ ] **P1-5 Indexed search**
+- [x] **P1-5 Indexed search**
   - **Why:** `ILIKE '%term%'` cannot use an index.
   - **How:** use the existing books full-text index (`002_create_books.sql:55`) through `.textSearch()`. Enable the `pg_trgm` extension and add trigram indexes on `profiles(username)` and `profiles(full_name)` for people search.
   - **Done when:** search queries show index scans in `EXPLAIN`.
 
-- [ ] **P1-6 Lighten heavy triggers**
+- [x] **P1-6 Lighten heavy triggers**
   - **Where:** `001_social_features.sql:697` (`update_profile_stats`), `:768` (`update_reputation_after_review`) and `007_fix_activity_trigger.sql` (`create_book_activity`).
   - **How:**
     - `update_profile_stats` counts all of a user's books on every insert. Increment or decrement instead; a bulk import of N books currently costs about N².
@@ -182,7 +182,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
     - `update_reputation_after_review`: update the numbers incrementally instead of re-running AVG and COUNT.
   - **Done when:** importing 1,000 books takes seconds, not minutes.
 
-- [ ] **P1-7 Make RLS policies cheaper**
+- [x] **P1-7 Make RLS policies cheaper**
   - **Why:** some policies run a subquery for every row.
   - **Where:** follow and friendship checks at `016_reading_journeys_system.sql:117-139`, `017_link_reviews_to_journeys.sql:85-111`, `008_create_posts.sql:53-106` and `011_advanced_social.sql:24-39`.
   - **How:**
@@ -190,7 +190,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
     - Move the follow and friendship checks into `STABLE SECURITY DEFINER` helper functions such as `is_follower(a, b)` and `are_friends(a, b)`, backed by indexes.
   - **Done when:** feed and journey queries show no per-row subplans in `EXPLAIN`.
 
-- [ ] **P1-8 Fewer auth round-trips, and caching**
+- [x] **P1-8 Fewer auth round-trips, and caching**
   - **Why:** `getUser()` makes a network call, and it currently runs separately in the middleware, the layout, each page and each action.
   - **How:**
     - Wrap `getUser` and `getUserWithProfile` in `src/lib/supabase/server.ts` with `React.cache` so each request makes one call.
@@ -198,7 +198,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
     - Rename `src/middleware.ts` to `src/proxy.ts`, the Next 16 convention.
   - **Done when:** a dashboard render makes one auth call.
 
-- [ ] **P1-9 Realtime updates instead of polling**
+- [x] **P1-9 Realtime updates instead of polling**
   - **Why:** every open tab fetches notifications every 60s (`src/components/notifications/notification-bell.tsx:94`).
   - **How:** add a React hook `src/hooks/use-realtime-table.ts` that subscribes to Supabase realtime INSERTs on a table, filtered by `user_id`. Use it for notifications and for messages (`src/app/dashboard/messages`).
   - **Done when:** inserting a notification row makes the bell update without a refresh, and the polling interval is gone.
@@ -212,7 +212,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
   - **How:** cover what the app does, its features, the stack, and setup steps: create a Supabase project, fill in `.env.local` from `.env.example`, run the migrations in order, then `npm install` and `npm run dev`. Also include the scripts, the folder map from §1, contribution rules, and a link to this plan.
   - **Done when:** a new developer can run the app locally from the README alone.
 
-- [ ] **P2-2 CLAUDE.md and `.env.example`**
+- [x] **P2-2 CLAUDE.md and `.env.example`**
   - **How:**
     - `CLAUDE.md` holds short repo rules for people and AI assistants:
       - the backend is the server actions in `src/app/actions/`;
@@ -224,7 +224,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
     - `.env.example` lists `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and `UPLOADTHING_TOKEN`, plus `ANTHROPIC_API_KEY` once P3 starts. It contains no real values.
   - **Done when:** both files are committed.
 
-- [ ] **P2-3 Claude Code hooks**
+- [x] **P2-3 Claude Code hooks**
   - **Why:** these catch mistakes automatically when someone works on the repo with Claude Code.
   - **How:**
     1. In `.gitignore`, change the line `/.claude` to `.claude/settings.local.json`, so shared config is committed and personal settings stay private.
@@ -235,7 +235,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
        - **Stop**: run `tsc --noEmit` and send any errors back so they get fixed before the task ends.
   - **Done when:** asking Claude to edit `019_*.sql` is blocked, and editing a `.tsx` file triggers eslint.
 
-- [ ] **P2-4 Claude Code skills (AI skillsets for the repo)**
+- [x] **P2-4 Claude Code skills (AI skillsets for the repo)**
   - **Why:** each skill teaches an AI assistant this repo's patterns, so its output matches the codebase.
   - **How:** create one folder per skill, `.claude/skills/<name>/SKILL.md`:
     - `add-migration`: picking the next number, idempotent SQL, indexing every foreign key, the RLS checklist, then regenerating types (P2-9).
@@ -245,21 +245,21 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
     - `add-ai-feature`: how P3 is wired: a server-only client, the usage limit and the result cache.
   - **Done when:** the skills show up in Claude Code for this repo, and using `add-migration` produces a file that follows the rules.
 
-- [ ] **P2-5 Git hooks**
+- [x] **P2-5 Git hooks**
   - **How:** add `husky` and `lint-staged` as dev dependencies, plus the script `"typecheck": "tsc --noEmit"`.
     - pre-commit: `eslint --fix` on staged `.ts`/`.tsx` files;
     - pre-push: `npm run typecheck`.
   - **Done when:** a commit containing a lint error is blocked.
 
-- [ ] **P2-6 Tests**
+- [x] **P2-6 Tests**
   - **How:** use Vitest for server actions and zod schemas, mocking the Supabase client. Add one Playwright smoke test: register, add a book by ISBN, start a journey, log a session. Add a `"test"` script.
   - **Done when:** `npm test` runs green locally and in CI.
 
-- [ ] **P2-7 CI**
+- [x] **P2-7 CI**
   - **How:** add `.github/workflows/ci.yml` that installs dependencies and runs lint, typecheck, tests and build on every pull request.
   - **Done when:** a pull request shows the checks, and a failing check blocks merging (enable branch protection on `main`).
 
-- [ ] **P2-8 Migration hygiene**
+- [x] **P2-8 Migration hygiene**
   - **Why:** the files do not reliably rebuild the database. `000_full_migration.sql` duplicates 001–005 and fails if run with them; two files are numbered `001`; `016` drops a `reading_journeys` table that no migration ever created.
   - **How:**
     - Move `000_full_migration.sql` to `supabase/archive/`.
@@ -268,12 +268,12 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
     - Drop the unused PostGIS requirement (`001_social_features.sql:7`).
   - **Done when:** `supabase db reset` on a fresh project builds the full schema with no errors.
 
-- [ ] **P2-9 Generate the database types**
+- [x] **P2-9 Generate the database types**
   - **Why:** `src/lib/supabase/database.types.ts` is hand-written and covers only 6 tables, so most queries are untyped.
   - **How:** run `supabase gen types typescript --project-id <id> > src/lib/supabase/database.types.ts`, save that command as an npm script (`db:types`), then fix the type errors it reveals.
   - **Done when:** the types cover every table and view, and typecheck passes.
 
-- [ ] **P2-10 Split the large files**
+- [x] **P2-10 Split the large files**
   - **Why:** files of 600–900 lines are hard to review and edit safely.
   - **Where:**
     - actions: `src/app/actions/posts.ts` (921 lines), `journeys.ts` (777), `connections.ts` (665), `social.ts` (650), `book.ts` (618);
@@ -281,7 +281,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
   - **How:** split each file by sub-domain (e.g. `posts/comments.ts`, `posts/likes.ts`) without changing behaviour. Do this after P2-6, so the tests catch regressions.
   - **Done when:** no action file is over about 400 lines and the tests pass.
 
-- [ ] **P2-11 Cleanup**
+- [x] **P2-11 Cleanup**
   - **Where and how:**
     - Remove `mongoose` and `bcryptjs` from `serverExternalPackages` in `next.config.mjs`; neither is installed.
     - Check whether `.npmrc`'s `legacy-peer-deps=true` is still needed, since it hides dependency conflicts.
@@ -291,7 +291,7 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
 
 ## P3 — In-app AI (Claude API)
 
-- [ ] **P3-1 Setup**
+- [x] **P3-1 Setup**
   - **How:**
     - Run `npm i @anthropic-ai/sdk` and create `src/lib/ai.ts`, a **server-only** client (`import "server-only"`) that reads `ANTHROPIC_API_KEY`.
     - Add a migration with two tables, both with owner-only RLS:
@@ -304,11 +304,11 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
       4. store the result and log the usage.
   - **Done when:** the key never appears in the browser bundle.
 
-- [ ] **P3-2 Reading insights for a journey**
+- [x] **P3-2 Reading insights for a journey**
   - **How:** add an action in `src/app/actions/ai.ts` that summarises one journey's sessions and thoughts (`reading_sessions`, `reading_thoughts`) into themes, key quotes and takeaways. Add a button to `src/components/reading/journey-card.tsx`. Model: `claude-sonnet-5-5`.
   - **Done when:** the summary appears on the journey, and a second view loads from cache without a model call.
 
-- [ ] **P3-3 Book recommendations from the shelf**
+- [x] **P3-3 Book recommendations from the shelf**
   - **How:** take the user's finished and highly rated books and suggest 5 new ones, each with a reason. Show them on `src/app/dashboard/discover`. Model: `claude-haiku-5-5`, with prompt caching on the shelf context.
   - **Done when:** the recommendations show, and going over the limit shows a friendly message instead of an error.
 
@@ -320,10 +320,10 @@ Put P0-1 to P0-4 into one migration: `supabase/migrations/020_security_fixes.sql
 
 ## P4 — Product growth
 
-- [ ] Goodreads / StoryGraph CSV import. This is the biggest lever for winning new users, because people can bring their existing library. It needs P1-6 first, or big imports will be slow.
-- [ ] Public, shareable profile and shelf pages with Open Graph images, for search engines and social sharing.
+- [x] Goodreads / StoryGraph CSV import. This is the biggest lever for winning new users, because people can bring their existing library. It needs P1-6 first, or big imports will be slow.
+- [x] Public, shareable profile and shelf pages with Open Graph images, for search engines and social sharing.
 - [ ] Realtime direct messages (using P1-9), web push notifications and an installable PWA.
-- [ ] Reading streaks and a yearly reading challenge, built on the existing `reading_challenges` and `badges` tables.
+- [x] Reading streaks and a yearly reading challenge, built on the existing `reading_challenges` and `badges` tables.
 - [ ] Error monitoring (e.g. Sentry) and product analytics events, to see what users actually do.
 
 ---

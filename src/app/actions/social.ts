@@ -1,16 +1,22 @@
 "use server"
 
 import { createClient, getUser } from "@/lib/supabase/server"
+import { isValidUUID, sanitizeFilterValue } from "@/lib/utils"
 import { revalidatePath } from "next/cache"
-import { createNotification } from "./notifications"
+import { createNotification, createNotificationsBulk } from "./notifications"
+import { db } from "@/lib/db"
+import { profiles, friendships, follows } from "@/lib/db/schema"
+import { and, eq, or } from "drizzle-orm"
 
 // =====================================================
 // FRIEND SYSTEM
 // =====================================================
 
-export async function sendFriendRequest(addresseeId: string) {
+async function sendFriendRequestLegacy(addresseeId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(addresseeId)) throw new Error("Invalid addressee ID")
 
     const supabase = await createClient()
 
@@ -38,7 +44,6 @@ export async function sendFriendRequest(addresseeId: string) {
     if (error) throw new Error("Failed to send friend request")
 
     // Create notification for addressee
-    // Create notification for addressee
     await createNotification(
         addresseeId,
         'info',
@@ -46,7 +51,6 @@ export async function sendFriendRequest(addresseeId: string) {
         '/dashboard/connections?tab=requests',
         {
             relatedUserId: user.id,
-            relatedFriendshipId: undefined, // Friendship ID not returned by insert, but we can query it or just rely on user ID
             category: 'friend_request'
         }
     )
@@ -55,9 +59,11 @@ export async function sendFriendRequest(addresseeId: string) {
     return { success: true }
 }
 
-export async function respondToFriendRequest(requestId: string, accept: boolean) {
+async function respondToFriendRequestLegacy(requestId: string, accept: boolean) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(requestId)) throw new Error("Invalid request ID")
 
     const supabase = await createClient()
 
@@ -106,9 +112,11 @@ export async function respondToFriendRequest(requestId: string, accept: boolean)
     return { success: true }
 }
 
-export async function removeFriend(friendshipId: string) {
+async function removeFriendLegacy(friendshipId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(friendshipId)) throw new Error("Invalid friendship ID")
 
     const supabase = await createClient()
 
@@ -123,10 +131,10 @@ export async function removeFriend(friendshipId: string) {
     return { success: true }
 }
 
-export async function getFriends(userId?: string) {
+async function getFriendsLegacy(userId?: string) {
     const user = await getUser()
     const targetUserId = userId || user?.id
-    if (!targetUserId) return { friends: [] }
+    if (!targetUserId || !isValidUUID(targetUserId)) return { friends: [] }
 
     const supabase = await createClient()
 
@@ -185,9 +193,11 @@ export async function getPendingFriendRequests() {
 // FOLLOW SYSTEM
 // =====================================================
 
-export async function followUser(userId: string) {
+async function followUserLegacy(userId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(userId)) throw new Error("Invalid user ID")
 
     const supabase = await createClient()
 
@@ -204,7 +214,6 @@ export async function followUser(userId: string) {
     }
 
     // Notify user
-    // Notify user
     await createNotification(
         userId,
         'info',
@@ -220,9 +229,11 @@ export async function followUser(userId: string) {
     return { success: true }
 }
 
-export async function unfollowUser(userId: string) {
+async function unfollowUserLegacy(userId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(userId)) throw new Error("Invalid user ID")
 
     const supabase = await createClient()
 
@@ -238,7 +249,9 @@ export async function unfollowUser(userId: string) {
     return { success: true }
 }
 
-export async function getFollowers(userId: string) {
+async function getFollowersLegacy(userId: string) {
+    if (!isValidUUID(userId)) return { followers: [] }
+
     const supabase = await createClient()
 
     const { data } = await supabase
@@ -254,7 +267,9 @@ export async function getFollowers(userId: string) {
     return { followers }
 }
 
-export async function getFollowing(userId: string) {
+async function getFollowingLegacy(userId: string) {
+    if (!isValidUUID(userId)) return { following: [] }
+
     const supabase = await createClient()
 
     const { data } = await supabase
@@ -270,6 +285,71 @@ export async function getFollowing(userId: string) {
     return { following }
 }
 
+export async function sendFriendRequest(addresseeId: string) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized')
+    if (!isValidUUID(addresseeId) || addresseeId === user.id) throw new Error('Invalid addressee ID')
+    const [existing] = await db.select().from(friendships).where(or(and(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, addresseeId)), and(eq(friendships.requesterId, addresseeId), eq(friendships.addresseeId, user.id)))).limit(1)
+    if (existing?.status === 'accepted') throw new Error('Already friends')
+    if (existing?.status === 'pending') throw new Error('Request already pending')
+    if (existing) await db.delete(friendships).where(eq(friendships.id, existing.id))
+    const [row] = await db.insert(friendships).values({ requesterId: user.id, addresseeId, status: 'pending' }).returning({ id: friendships.id })
+    await createNotification(addresseeId, 'info', 'You have a new friend request!', '/dashboard/connections?tab=requests', { relatedUserId: user.id, category: 'friend_request' })
+    revalidatePath('/dashboard/connections'); return { success: true, requestId: row.id }
+}
+
+export async function respondToFriendRequest(requestId: string, accept: boolean) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized')
+    const [request] = await db.select().from(friendships).where(and(eq(friendships.id, requestId), eq(friendships.addresseeId, user.id), eq(friendships.status, 'pending'))).limit(1)
+    if (!request) throw new Error('Request not found')
+    await db.update(friendships).set({ status: accept ? 'accepted' : 'declined', updatedAt: new Date() }).where(eq(friendships.id, requestId))
+    if (accept) { await db.insert(follows).values({ followerId: user.id, followingId: request.requesterId }).onConflictDoNothing(); await db.insert(follows).values({ followerId: request.requesterId, followingId: user.id }).onConflictDoNothing(); await createNotification(request.requesterId, 'success', 'Your friend request was accepted!', `/dashboard/users/${user.id}`) }
+    revalidatePath('/dashboard/connections'); return { success: true }
+}
+
+export async function removeFriend(friendshipId: string) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized')
+    const [row] = await db.select().from(friendships).where(and(eq(friendships.id, friendshipId), or(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, user.id)))).limit(1)
+    if (!row) throw new Error('Friendship not found')
+    await db.delete(friendships).where(eq(friendships.id, friendshipId)); await db.delete(follows).where(or(and(eq(follows.followerId, row.requesterId), eq(follows.followingId, row.addresseeId)), and(eq(follows.followerId, row.addresseeId), eq(follows.followingId, row.requesterId))))
+    revalidatePath('/dashboard/connections'); return { success: true }
+}
+
+export async function followUser(userId: string) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized'); if (!isValidUUID(userId) || user.id === userId) throw new Error('Invalid user ID')
+    await db.insert(follows).values({ followerId: user.id, followingId: userId }).onConflictDoNothing(); await createNotification(userId, 'info', 'You have a new follower!', `/dashboard/users/${user.id}`, { relatedUserId: user.id, category: 'new_follower' }); revalidatePath('/dashboard/profile'); return { success: true }
+}
+
+export async function unfollowUser(userId: string) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized')
+    await db.delete(follows).where(and(eq(follows.followerId, user.id), eq(follows.followingId, userId))); revalidatePath('/dashboard/profile'); return { success: true }
+}
+
+export async function getFriends(userId?: string) {
+    const user = await getUser(); const target = userId || user?.id
+    if (!target || !isValidUUID(target)) return { friends: [] }
+    const rows = await db.select({ id: friendships.id, requesterId: friendships.requesterId, addresseeId: friendships.addresseeId }).from(friendships).where(and(eq(friendships.status, 'accepted'), or(eq(friendships.requesterId, target), eq(friendships.addresseeId, target))))
+    const ids = rows.map(r => r.requesterId === target ? r.addresseeId : r.requesterId)
+    if (!ids.length) return { friends: [] }
+    const people = await db.select({ id: profiles.id, username: profiles.username, full_name: profiles.fullName, profile_picture: profiles.profilePicture }).from(profiles).where(or(...ids.map(id => eq(profiles.id, id))))
+    return { friends: people.map(p => ({ ...p, friendshipId: rows.find(r => r.requesterId === p.id || r.addresseeId === p.id)?.id })) }
+}
+
+export async function getFollowers(userId: string) {
+    if (!isValidUUID(userId)) return { followers: [] }
+    const rows = await db.select({ id: follows.followerId }).from(follows).where(eq(follows.followingId, userId))
+    if (!rows.length) return { followers: [] }
+    const people = await db.select({ id: profiles.id, username: profiles.username, full_name: profiles.fullName, profile_picture: profiles.profilePicture }).from(profiles).where(or(...rows.map(r => eq(profiles.id, r.id))))
+    return { followers: people }
+}
+
+export async function getFollowing(userId: string) {
+    if (!isValidUUID(userId)) return { following: [] }
+    const rows = await db.select({ id: follows.followingId }).from(follows).where(eq(follows.followerId, userId))
+    if (!rows.length) return { following: [] }
+    const people = await db.select({ id: profiles.id, username: profiles.username, full_name: profiles.fullName, profile_picture: profiles.profilePicture }).from(profiles).where(or(...rows.map(r => eq(profiles.id, r.id))))
+    return { following: people }
+}
+
 // =====================================================
 // BLOCK SYSTEM
 // =====================================================
@@ -277,6 +357,8 @@ export async function getFollowing(userId: string) {
 export async function blockUser(userId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(userId)) throw new Error("Invalid user ID")
 
     const supabase = await createClient()
 
@@ -308,6 +390,8 @@ export async function unblockUser(userId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
 
+    if (!isValidUUID(userId)) throw new Error("Invalid user ID")
+
     const supabase = await createClient()
 
     const { error } = await supabase
@@ -334,11 +418,14 @@ export async function searchUsers(query: string, filters?: {
     const user = await getUser()
     const supabase = await createClient()
 
+    const sanitizedQuery = sanitizeFilterValue(query)
+    if (!sanitizedQuery) return []
+
     let queryBuilder = supabase
         .from('profiles')
         .select('id, username, full_name, profile_picture, bio, city, country, latitude, longitude, reputation_score, total_books_lent, lending_reputation')
         .eq('profile_visibility', 'public')
-        .or(`username.ilike.%${query}%,full_name.ilike.%${query}%`)
+        .or(`username.ilike.%${sanitizedQuery}%,full_name.ilike.%${sanitizedQuery}%`)
         .limit(20)
 
     if (user) {
@@ -351,100 +438,185 @@ export async function searchUsers(query: string, filters?: {
 
     // If filters.hasBook is set, filter users who own that book
     if (filters?.hasBook && users) {
-        const { data: bookOwners } = await supabase
-            .from('books')
-            .select('user_id')
-            .or(`title.ilike.%${filters.hasBook}%,isbn.eq.${filters.hasBook}`)
-            .eq('is_available_for_lending', true)
+        const sanitizedBook = sanitizeFilterValue(filters.hasBook)
+        if (sanitizedBook) {
+            const { data: bookOwners } = await supabase
+                .from('books')
+                .select('user_id')
+                .or(`title.ilike.%${sanitizedBook}%,isbn.eq.${sanitizedBook}`)
+                .eq('is_available_for_lending', true)
 
-        const ownerIds = new Set(bookOwners?.map(b => b.user_id) || [])
-        return users.filter(u => ownerIds.has(u.id))
+            const ownerIds = new Set(bookOwners?.map(b => b.user_id) || [])
+            return users.filter(u => ownerIds.has(u.id))
+        }
     }
 
     return users || []
 }
 
 export async function getUserProfile(userId: string) {
-    const currentUser = await getUser()
-    const supabase = await createClient()
+    if (!isValidUUID(userId)) return null
 
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', userId)
-        .single()
+    const currentUser = await getUser()
+    const isOwnProfile = currentUser?.id === userId
+
+    let profile: any = null
+
+    // 1. Check Neon database first
+    try {
+        const [neonProfile] = await db
+            .select()
+            .from(profiles)
+            .where(eq(profiles.id, userId))
+            .limit(1)
+
+        if (neonProfile) {
+            profile = {
+                id: neonProfile.id,
+                email: neonProfile.email,
+                username: neonProfile.username,
+                full_name: neonProfile.fullName,
+                profile_picture: neonProfile.profilePicture,
+                bio: neonProfile.bio,
+                location: neonProfile.location,
+                favorite_genre: neonProfile.favoriteGenre,
+                yearly_goal: neonProfile.yearlyGoal,
+                current_year_count: neonProfile.currentYearCount,
+                profile_visibility: neonProfile.profileVisibility || 'public',
+                show_reading_activity: neonProfile.showReadingActivity,
+                created_at: neonProfile.createdAt,
+                updated_at: neonProfile.updatedAt,
+            }
+        }
+    } catch {
+        // Neon query fallback
+    }
+
+    // 2. Check Supabase fallback if configured
+    if (!profile) {
+        try {
+            const supabase = await createClient()
+            const { data } = await supabase
+                .from('profiles')
+                .select('*')
+                .eq('id', userId)
+                .single()
+            if (data) profile = data
+        } catch {
+            // Ignore
+        }
+    }
+
+    // 3. Fallback for viewing own profile so user NEVER gets 404
+    if (!profile && isOwnProfile && currentUser) {
+        const rawName = currentUser.user_metadata?.name || currentUser.email?.split('@')[0] || 'Reader'
+        const rawUsername = currentUser.email?.split('@')[0]?.replace(/[^a-zA-Z0-9_]/g, '') || 'reader'
+
+        profile = {
+            id: currentUser.id,
+            email: currentUser.email || '',
+            username: rawUsername,
+            full_name: rawName,
+            profile_picture: currentUser.user_metadata?.avatar_url || null,
+            bio: 'Avid reader and book collector.',
+            location: '',
+            favorite_genre: 'Fiction',
+            yearly_goal: 12,
+            current_year_count: 0,
+            profile_visibility: 'public',
+            show_reading_activity: true,
+            created_at: new Date().toISOString(),
+            updated_at: new Date().toISOString(),
+        }
+
+        // Persist to Neon
+        try {
+            await db.insert(profiles).values({
+                id: currentUser.id,
+                email: profile.email,
+                username: `${rawUsername}_${currentUser.id.slice(0, 6)}`,
+                fullName: rawName,
+                profilePicture: profile.profile_picture,
+            }).onConflictDoNothing()
+        } catch {
+            // non-critical
+        }
+    }
 
     if (!profile) return null
-
-    // Check if viewing own profile
-    const isOwnProfile = currentUser?.id === userId
 
     // Check privacy
     if (!isOwnProfile && profile.profile_visibility === 'private') {
         return { id: profile.id, username: profile.username, profile_picture: profile.profile_picture, isPrivate: true }
     }
 
-    // Check if friends (for friends-only profiles)
+    // Check relationship stats gracefully
     let isFriend = false
-    if (currentUser && !isOwnProfile) {
-        const { data: friendship } = await supabase
-            .from('friendships')
-            .select('id')
-            .eq('status', 'accepted')
-            .or(`and(requester_id.eq.${currentUser.id},addressee_id.eq.${userId}),and(requester_id.eq.${userId},addressee_id.eq.${currentUser.id})`)
-            .single()
-        isFriend = !!friendship
+    let isFollowing = false
+    let friendshipStatus = null
+    let followersCount = 0
+    let followingCount = 0
+    let badges: any[] = []
+    let recentBooks: any[] = []
+
+    try {
+        const supabase = await createClient()
+
+        if (currentUser && !isOwnProfile) {
+            const { data: friendship } = await supabase
+                .from('friendships')
+                .select('id, status, requester_id')
+                .or(`and(requester_id.eq.${currentUser.id},addressee_id.eq.${userId}),and(requester_id.eq.${userId},addressee_id.eq.${currentUser.id})`)
+                .single()
+
+            if (friendship) {
+                isFriend = friendship.status === 'accepted'
+                friendshipStatus = {
+                    id: friendship.id,
+                    status: friendship.status,
+                    isRequester: friendship.requester_id === currentUser.id
+                }
+            }
+
+            const { data: follow } = await supabase
+                .from('follows')
+                .select('id')
+                .eq('follower_id', currentUser.id)
+                .eq('following_id', userId)
+                .single()
+            isFollowing = !!follow
+        }
+
+        const [
+            { count: fCount },
+            { count: folCount },
+            { data: bData },
+            { data: rData }
+        ] = await Promise.all([
+            supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', userId),
+            supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', userId),
+            supabase.from('user_badges').select('badge:badge_id(*)').eq('user_id', userId),
+            supabase.from('books').select('id, title, author, cover_image, reading_status').eq('user_id', userId).order('updated_at', { ascending: false }).limit(6)
+        ])
+
+        followersCount = fCount || 0
+        followingCount = folCount || 0
+        badges = bData?.map((b: any) => b.badge) || []
+        recentBooks = rData || []
+    } catch {
+        // Fallback for offline or fresh databases
     }
 
     if (!isOwnProfile && profile.profile_visibility === 'friends' && !isFriend) {
         return { id: profile.id, username: profile.username, profile_picture: profile.profile_picture, isFriendsOnly: true }
     }
 
-    // Get additional stats
-    const [
-        { count: followersCount },
-        { count: followingCount },
-        { data: badges },
-        { data: recentBooks }
-    ] = await Promise.all([
-        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', userId),
-        supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', userId),
-        supabase.from('user_badges').select('badge:badge_id(*)').eq('user_id', userId),
-        supabase.from('books').select('id, title, author, cover_image, reading_status').eq('user_id', userId).order('updated_at', { ascending: false }).limit(6)
-    ])
-
-    // Check relationship with current user
-    let isFollowing = false
-    let friendshipStatus = null
-    if (currentUser && !isOwnProfile) {
-        const { data: follow } = await supabase
-            .from('follows')
-            .select('id')
-            .eq('follower_id', currentUser.id)
-            .eq('following_id', userId)
-            .single()
-        isFollowing = !!follow
-
-        const { data: friendship } = await supabase
-            .from('friendships')
-            .select('id, status, requester_id')
-            .or(`and(requester_id.eq.${currentUser.id},addressee_id.eq.${userId}),and(requester_id.eq.${userId},addressee_id.eq.${currentUser.id})`)
-            .single()
-        if (friendship) {
-            friendshipStatus = {
-                id: friendship.id,
-                status: friendship.status,
-                isRequester: friendship.requester_id === currentUser.id
-            }
-        }
-    }
-
     return {
         ...profile,
-        followersCount: followersCount || 0,
-        followingCount: followingCount || 0,
-        badges: badges?.map(b => b.badge) || [],
-        recentBooks: recentBooks || [],
+        followersCount,
+        followingCount,
+        badges,
+        recentBooks,
         isOwnProfile,
         isFollowing: isFriend || isFollowing,
         isFriend,
@@ -500,6 +672,8 @@ export async function likeActivity(activityId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
 
+    if (!isValidUUID(activityId)) throw new Error("Invalid activity ID")
+
     const supabase = await createClient()
 
     const { error } = await supabase
@@ -513,6 +687,8 @@ export async function likeActivity(activityId: string) {
 export async function unlikeActivity(activityId: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(activityId)) throw new Error("Invalid activity ID")
 
     const supabase = await createClient()
 
@@ -528,6 +704,8 @@ export async function unlikeActivity(activityId: string) {
 export async function commentOnActivity(activityId: string, content: string) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(activityId)) throw new Error("Invalid activity ID")
 
     const supabase = await createClient()
 
@@ -553,7 +731,8 @@ export async function searchUsersForMention(query: string) {
     const user = await getUser()
     if (!user) return []
 
-    if (!query || query.length < 1) return []
+    const sanitizedQuery = sanitizeFilterValue(query)
+    if (!sanitizedQuery || sanitizedQuery.length < 1) return []
 
     const supabase = await createClient()
 
@@ -582,7 +761,7 @@ export async function searchUsersForMention(query: string) {
         .from('profiles')
         .select('id, username, full_name, profile_picture')
         .neq('id', user.id)
-        .or(`username.ilike.%${query}%,full_name.ilike.%${query}%`)
+        .or(`username.ilike.%${sanitizedQuery}%,full_name.ilike.%${sanitizedQuery}%`)
         .limit(10)
 
     if (error) {
@@ -625,26 +804,21 @@ export async function processMentions(
 
     if (!users || users.length === 0) return
 
-    // Create notifications for each mentioned user
-    for (const user of users) {
-        if (user.id === currentUserId) continue // Don't notify self
-
-        const category = type === 'post' ? 'mention_post' : 'mention_comment'
-        const message = type === 'post'
-            ? 'mentioned you in a post'
-            : 'mentioned you in a comment'
-
-        await createNotification(
-            user.id,
-            'info',
-            message,
-            `/dashboard/feed?id=${relatedId}`, // We'll need to handle deep linking later, for now link to feed/post
-            {
+    // Create notifications in a single bulk insert instead of N queries
+    const notificationsToCreate = users
+        .filter(u => u.id !== currentUserId)
+        .map(u => ({
+            userId: u.id,
+            type: 'info',
+            message: type === 'post' ? 'mentioned you in a post' : 'mentioned you in a comment',
+            link: `/dashboard/feed?id=${relatedId}`,
+            options: {
                 relatedUserId: currentUserId,
-                relatedPostId: type === 'post' ? relatedId : undefined, // If comment, we might need post ID... handle in caller
+                relatedPostId: type === 'post' ? relatedId : undefined,
                 relatedCommentId: type === 'comment' ? relatedId : undefined,
-                category
+                category: type === 'post' ? 'mention_post' : 'mention_comment'
             }
-        )
-    }
+        }))
+
+    await createNotificationsBulk(notificationsToCreate)
 }

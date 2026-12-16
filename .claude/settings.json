@@ -1,0 +1,21 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|Read|Bash",
+        "command": "node .claude/hooks/pre-tool-enforce.js"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "command": "node .claude/hooks/post-tool-lint.js"
+      }
+    ],
+    "Stop": [
+      {
+        "command": "node .claude/hooks/stop-typecheck.js"
+      }
+    ]
+  }
+}

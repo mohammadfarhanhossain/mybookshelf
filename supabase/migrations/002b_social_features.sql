@@ -4,7 +4,7 @@
 
 -- Enable required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
-CREATE EXTENSION IF NOT EXISTS "postgis"; -- For location-based features (may need to enable in Supabase dashboard)
+-- PostGIS removed as distance calculations use standard mathematical formulas (Haversine)
 
 -- =====================================================
 -- 1. ENHANCED USER PROFILES

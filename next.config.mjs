@@ -1,6 +1,5 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-    serverExternalPackages: ["mongoose", "bcryptjs"],
     images: {
         remotePatterns: [
             {
@@ -15,6 +14,18 @@ const nextConfig = {
             {
                 protocol: 'https',
                 hostname: 'images.unsplash.com',
+            },
+            {
+                protocol: 'https',
+                hostname: '**.wafilife.com',
+            },
+            {
+                protocol: 'https',
+                hostname: '**.rokomari.com',
+            },
+            {
+                protocol: 'https',
+                hostname: 'rokbucket.rokomari.io',
             },
         ],
     },

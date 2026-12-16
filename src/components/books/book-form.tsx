@@ -10,6 +10,7 @@ import { format } from "date-fns"
 import { ImageUpload } from "@/components/upload/image-upload"
 import { UserMentionInput } from "@/components/ui/user-mention-input"
 import { ISBNScanner } from "@/components/books/isbn-scanner"
+import { BoipokaBookPicker } from "@/components/books/boipoka-book-picker"
 
 import { Button } from "@/components/ui/button"
 import {
@@ -109,6 +110,15 @@ export function BookForm({ initialData, bookId }: BookFormProps) {
         if (data.cover_image) form.setValue("cover_image", data.cover_image)
     }
 
+    const handleBoipokaBook = (data: any) => {
+        if (data.title || data.book_name) form.setValue("title", data.title || data.book_name)
+        if (data.author || data.author_name) form.setValue("author", data.author || data.author_name)
+        if (data.isbn) form.setValue("isbn", data.isbn)
+        if (data.publisher || data.publisher_name) form.setValue("publisher", data.publisher || data.publisher_name)
+        if (data.genre || data.subject) form.setValue("genre", data.genre || data.subject)
+        if (data.image || data.image_url || data.cover_image) form.setValue("cover_image", data.image || data.image_url || data.cover_image)
+    }
+
     async function onSubmit(data: BookFormValues) {
         try {
             if (initialData && bookId) {
@@ -133,6 +143,7 @@ export function BookForm({ initialData, bookId }: BookFormProps) {
     return (
         <Form {...form}>
             <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-8">
+                {!initialData && <BoipokaBookPicker onSelect={handleBoipokaBook} />}
                 {/* ISBN Scanner - only show for new books */}
                 {!initialData && (
                     <ISBNScanner onBookDataFetched={handleISBNData} />

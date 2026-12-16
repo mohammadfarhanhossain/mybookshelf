@@ -2,7 +2,7 @@
 
 import Link from "next/link"
 import NextImage from "next/image"
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { useRouter } from "next/navigation"
 import { zodResolver } from "@hookform/resolvers/zod"
 import { useForm } from "react-hook-form"
@@ -22,7 +22,6 @@ import { Input } from "@/components/ui/input"
 import { Separator } from "@/components/ui/separator"
 import { toast } from "sonner"
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card"
-import { createClient } from "@/lib/supabase/client"
 
 const loginSchema = z.object({
     email: z.string().email({
@@ -38,7 +37,6 @@ export default function LoginPage() {
     const [isLoading, setIsLoading] = useState(false)
     const [isGoogleLoading, setIsGoogleLoading] = useState(false)
     const [isGithubLoading, setIsGithubLoading] = useState(false)
-    const supabase = createClient()
 
     const form = useForm<z.infer<typeof loginSchema>>({
         resolver: zodResolver(loginSchema),
@@ -48,75 +46,65 @@ export default function LoginPage() {
         },
     })
 
+    useEffect(() => {
+        if (typeof window !== "undefined") {
+            const params = new URLSearchParams(window.location.search)
+            const error = params.get("error")
+            const errorDescription = params.get("error_description")
+            if (error || errorDescription) {
+                const message = decodeURIComponent(errorDescription || error || "Authentication failed")
+                toast.error(message, { duration: 6000 })
+                window.history.replaceState({}, "", window.location.pathname)
+            }
+        }
+    }, [])
+
     async function onSubmit(values: z.infer<typeof loginSchema>) {
         setIsLoading(true)
 
         try {
-            const { error } = await supabase.auth.signInWithPassword({
-                email: values.email,
-                password: values.password,
+            const res = await fetch("/api/auth/login", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                    email: values.email,
+                    password: values.password,
+                }),
             })
 
-            if (error) {
-                toast.error(error.message || "Invalid credentials")
+            const data = await res.json()
+
+            if (!res.ok) {
+                toast.error(data.message || "Invalid credentials")
             } else {
                 toast.success("Logged in successfully")
                 router.push("/dashboard")
                 router.refresh()
             }
-        } catch (error) {
-            toast.error("Something went wrong")
+        } catch {
+            toast.error("Something went wrong with login")
         } finally {
             setIsLoading(false)
         }
     }
 
-    const loginWithGoogle = async () => {
+    const loginWithGoogle = () => {
         setIsGoogleLoading(true)
-        try {
-            const { error } = await supabase.auth.signInWithOAuth({
-                provider: 'google',
-                options: {
-                    redirectTo: `${window.location.origin}/auth/callback`,
-                }
-            })
-            if (error) {
-                toast.error("Something went wrong with Google login")
-            }
-        } catch (error) {
-            toast.error("Something went wrong with Google login")
-        } finally {
-            setIsGoogleLoading(false)
-        }
+        window.location.href = "/api/auth/oauth/google"
     }
 
-    const loginWithGithub = async () => {
+    const loginWithGithub = () => {
         setIsGithubLoading(true)
-        try {
-            const { error } = await supabase.auth.signInWithOAuth({
-                provider: 'github',
-                options: {
-                    redirectTo: `${window.location.origin}/auth/callback`,
-                }
-            })
-            if (error) {
-                toast.error("Something went wrong with GitHub login")
-            }
-        } catch (error) {
-            toast.error("Something went wrong with GitHub login")
-        } finally {
-            setIsGithubLoading(false)
-        }
+        window.location.href = "/api/auth/oauth/github"
     }
-
 
     return (
         <Card className="w-full cozy-card relative overflow-hidden">
             <div className="absolute top-0 right-0 opacity-10 pointer-events-none">
                 <NextImage src="/assets/decorations/decoration_corner_flourish.png" alt="" width={150} height={150} />
             </div>
-            <div className="absolute bottom-10 left-4 opacity-5 pointer-events-none">
-                <NextImage src="/assets/decorations/decoration_flower_simple.png" alt="" width={50} height={50} />
+            <div className="absolute top-4 left-4 opacity-5 pointer-events-none">
+                <NextImage src="/assets/decorations/decoration_star_doodle.png" alt="" width={40} height={40} />
             </div>
             <CardHeader className="space-y-1 text-center">
                 <div className="mx-auto w-12 h-12 rounded-xl bg-primary/10 flex items-center justify-center mb-2">
@@ -124,40 +112,65 @@ export default function LoginPage() {
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
                     </svg>
                 </div>
-                <CardTitle className="text-2xl">Welcome Back</CardTitle>
+                <CardTitle className="text-2xl">Welcome back</CardTitle>
                 <CardDescription>
-                    Sign in to continue to your bookshelf
+                    Enter your credentials to access your bookshelf
                 </CardDescription>
             </CardHeader>
-            <CardContent className="grid gap-4">
-                <div className="grid grid-cols-2 gap-6">
-                    <Button variant="outline" onClick={loginWithGithub} disabled={isGithubLoading || isLoading || isGoogleLoading}>
-                        {isGithubLoading ? (
-                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        ) : (
-                            <svg className="mr-2 h-4 w-4" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24">
-                                <path fillRule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.531 1.032 1.531 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" clipRule="evenodd" />
-                            </svg>
-                        )}
-                        Github
-                    </Button>
-                    <Button variant="outline" onClick={loginWithGoogle} disabled={isGithubLoading || isLoading || isGoogleLoading}>
+            <CardContent className="space-y-4">
+                <div className="grid grid-cols-2 gap-4">
+                    <Button
+                        variant="outline"
+                        onClick={loginWithGoogle}
+                        disabled={isLoading || isGoogleLoading || isGithubLoading}
+                        className="w-full"
+                    >
                         {isGoogleLoading ? (
                             <Loader2 className="mr-2 h-4 w-4 animate-spin" />
                         ) : (
-                            <svg className="mr-2 h-4 w-4" aria-hidden="true" fill="currentColor" viewBox="0 0 24 24">
-                                <path d="M12.48 10.92v3.28h7.84c-.24 1.84-.853 3.187-1.787 4.133-1.147 1.147-2.933 2.4-6.053 2.4-4.827 0-8.6-3.893-8.6-8.72s3.773-8.72 8.6-8.72c2.6 0 4.507 1.027 5.907 2.347l2.307-2.307C18.747 1.44 16.133 0 12.48 0 5.867 0 .533 5.333.533 12S5.867 24 12.48 24c3.44 0 6.1-1.133 7.961-3.24 1.866-2.093 2.787-5.027 2.787-8.12 0-.827-.08-1.587-.187-2.147h-10.56z" />
+                            <svg className="mr-2 h-4 w-4" viewBox="0 0 24 24">
+                                <path
+                                    d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
+                                    fill="#4285F4"
+                                />
+                                <path
+                                    d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
+                                    fill="#34A853"
+                                />
+                                <path
+                                    d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"
+                                    fill="#FBBC05"
+                                />
+                                <path
+                                    d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
+                                    fill="#EA4335"
+                                />
                             </svg>
                         )}
                         Google
                     </Button>
+                    <Button
+                        variant="outline"
+                        onClick={loginWithGithub}
+                        disabled={isLoading || isGoogleLoading || isGithubLoading}
+                        className="w-full"
+                    >
+                        {isGithubLoading ? (
+                            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        ) : (
+                            <svg className="mr-2 h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
+                                <path d="M12 0C5.37 0 0 5.37 0 12c0 5.31 3.435 9.795 8.205 11.385.6.105.825-.255.825-.57 0-.285-.015-1.23-.015-2.235-3.015.555-3.795-.735-4.035-1.41-.135-.345-.72-1.41-1.23-1.695-.42-.225-1.02-.78-.015-.795.945-.015 1.62.87 1.845 1.23 1.08 1.815 2.805 1.305 3.495.99.105-.78.42-1.305.765-1.605-2.67-.3-5.46-1.335-5.46-5.925 0-1.305.465-2.385 1.23-3.225-.12-.3-.54-1.53.12-3.18 0 0 1.005-.315 3.3 1.23.96-.27 1.98-.405 3-.405s2.04.135 3 .405c2.295-1.56 3.3-1.23 3.3-1.23.66 1.65.24 2.88.12 3.18.765.84 1.23 1.905 1.23 3.225 0 4.605-2.805 5.625-5.475 5.925.435.375.81 1.095.81 2.22 0 1.605-.015 2.895-.015 3.3 0 .315.225.69.825.57A12.02 12.02 0 0024 12c0-6.63-5.37-12-12-12z" />
+                            </svg>
+                        )}
+                        GitHub
+                    </Button>
                 </div>
                 <div className="relative">
                     <div className="absolute inset-0 flex items-center">
-                        <span className="w-full border-t" />
+                        <Separator />
                     </div>
                     <div className="relative flex justify-center text-xs uppercase">
-                        <span className="bg-background px-2 text-muted-foreground">
+                        <span className="bg-card px-2 text-muted-foreground">
                             Or continue with
                         </span>
                     </div>
@@ -171,7 +184,12 @@ export default function LoginPage() {
                                 <FormItem>
                                     <FormLabel>Email</FormLabel>
                                     <FormControl>
-                                        <Input placeholder="name@example.com" type="email" {...field} />
+                                        <Input
+                                            placeholder="m@example.com"
+                                            type="email"
+                                            disabled={isLoading}
+                                            {...field}
+                                        />
                                     </FormControl>
                                     <FormMessage />
                                 </FormItem>
@@ -184,26 +202,33 @@ export default function LoginPage() {
                                 <FormItem>
                                     <FormLabel>Password</FormLabel>
                                     <FormControl>
-                                        <Input placeholder="Password" type="password" {...field} />
+                                        <Input
+                                            type="password"
+                                            disabled={isLoading}
+                                            {...field}
+                                        />
                                     </FormControl>
                                     <FormMessage />
                                 </FormItem>
                             )}
                         />
-                        <Button className="w-full" type="submit" disabled={isLoading || isGithubLoading || isGoogleLoading}>
+                        <Button type="submit" className="w-full" disabled={isLoading}>
                             {isLoading && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                            Login
+                            Sign In
                         </Button>
                     </form>
                 </Form>
             </CardContent>
-            <CardFooter className="flex justify-center">
-                <p className="text-sm text-muted-foreground">
+            <CardFooter className="flex flex-col space-y-4">
+                <div className="text-sm text-center text-muted-foreground">
                     Don&apos;t have an account?{" "}
-                    <Link href="/register" className="text-primary hover:underline">
-                        Register
+                    <Link
+                        href="/register"
+                        className="text-primary underline-offset-4 hover:underline font-medium"
+                    >
+                        Sign up
                     </Link>
-                </p>
+                </div>
             </CardFooter>
         </Card>
     )

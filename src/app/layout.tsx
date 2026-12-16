@@ -6,6 +6,7 @@ import { Toaster } from "@/components/ui/sonner";
 import NextTopLoader from "nextjs-toploader";
 
 import { Analytics } from "@vercel/analytics/react"
+import { PwaInstaller } from "@/components/pwa/pwa-installer"
 
 export const metadata: Metadata = {
     title: "My Bookshelf",
@@ -29,6 +30,7 @@ export default function RootLayout({
                     <NextTopLoader showSpinner={false} color="#EAB308" />
                     {children}
                     <Analytics />
+                    <PwaInstaller />
                     <Toaster />
                 </ThemeProvider>
             </body>

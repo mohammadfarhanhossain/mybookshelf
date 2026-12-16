@@ -3,6 +3,10 @@
 import { createClient, getUser } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 import { createNotification } from "./notifications"
+import { isValidUUID, sanitizeFilterValue } from "@/lib/utils"
+import { db } from "@/lib/db"
+import { books as neonBooks } from "@/lib/db/schema"
+import { and, eq } from "drizzle-orm"
 
 export async function addBook(data: any) {
     try {
@@ -10,8 +14,6 @@ export async function addBook(data: any) {
         if (!user) {
             return { success: false, error: "Unauthorized - please log in" }
         }
-
-        const supabase = await createClient()
 
         // Transform nested objects to flat structure
         // Clean up undefined values - don't send them to Supabase
@@ -27,7 +29,7 @@ export async function addBook(data: any) {
         if (data.publication_year) bookData.publication_year = data.publication_year
         if (data.pages) bookData.pages = data.pages
         if (data.language) bookData.language = data.language
-        if (data.genre) bookData.genre = Array.isArray(data.genre) ? data.genre : [data.genre]
+        if (data.genre) bookData.genre = Array.isArray(data.genre) ? data.genre.join(", ") : data.genre
         if (data.cover_image) bookData.cover_image = data.cover_image
         if (data.description) bookData.description = data.description
         if (data.format) bookData.format = data.format
@@ -56,31 +58,40 @@ export async function addBook(data: any) {
 
         console.log("Adding book with data:", JSON.stringify(bookData, null, 2))
 
-        const { data: newBook, error } = await supabase
-            .from('books')
-            .insert(bookData)
-            .select('id')
-            .single()
-
-        if (error) {
-            console.error("Supabase error:", error)
-            return { success: false, error: `Database error: ${error.message}` }
-        }
+        const [newBook] = await db.insert(neonBooks).values({
+            userId: bookData.user_id,
+            title: bookData.title,
+            author: bookData.author,
+            isbn: bookData.isbn,
+            publisher: bookData.publisher,
+            publicationYear: bookData.publication_year,
+            pages: bookData.pages,
+            genre: bookData.genre,
+            coverImage: bookData.cover_image,
+            format: bookData.format,
+            ownershipStatus: bookData.ownership_status,
+            readingStatus: bookData.reading_status,
+            rating: bookData.rating,
+            review: bookData.review,
+        }).returning({ id: neonBooks.id })
 
         if (!newBook) {
             return { success: false, error: "Book was not created - no data returned" }
         }
 
         // Handle borrowed book with linked owner user
+        const supabase = await createClient()
         const ownerUserId = data.borrowed_info?.owner_user_id
-        if (data.ownership_status === 'borrowed_from_others' && ownerUserId) {
-            // Check if owner has this book (by title + author)
+        if (data.ownership_status === 'borrowed_from_others' && ownerUserId && isValidUUID(ownerUserId)) {
+            // Check if owner has this book (by title + author) safely
+            const safeTitle = sanitizeFilterValue(data.title)
+            const safeAuthor = sanitizeFilterValue(data.author)
             const { data: ownerBooks } = await supabase
                 .from('books')
                 .select('id')
                 .eq('user_id', ownerUserId)
-                .ilike('title', data.title)
-                .ilike('author', data.author)
+                .ilike('title', safeTitle)
+                .ilike('author', safeAuthor)
                 .limit(1)
 
             if (!ownerBooks || ownerBooks.length === 0) {
@@ -142,7 +153,7 @@ export async function addBook(data: any) {
 }
 
 
-export async function updateBook(id: string, data: any) {
+async function updateBookLegacy(id: string, data: any) {
     try {
         const user = await getUser()
         if (!user) {
@@ -214,7 +225,7 @@ export async function updateBook(id: string, data: any) {
     }
 }
 
-export async function deleteBook(id: string) {
+async function deleteBookLegacy(id: string) {
     try {
         const user = await getUser()
         if (!user) {
@@ -244,6 +255,33 @@ export async function deleteBook(id: string) {
     }
 }
 
+const BOOK_DETAIL_COLUMNS = `
+    id, user_id, title, author, isbn, publisher, publication_year,
+    pages, language, genre, cover_image, description, format,
+    condition, purchase_date, purchase_price, purchase_location,
+    purchase_currency, purchase_link, borrowed_owner_name,
+    borrowed_borrow_date, borrowed_due_date, borrowed_return_date,
+    ownership_status, reading_status, lending_status, rating, review,
+    tags, notes, created_at, updated_at
+`
+
+export async function updateBook(id: string, data: any) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized')
+    const update: any = { updatedAt: new Date() }
+    const map: Record<string, string> = { title: 'title', author: 'author', isbn: 'isbn', publisher: 'publisher', publication_year: 'publicationYear', pages: 'pages', genre: 'genre', cover_image: 'coverImage', description: 'description', format: 'format', condition: 'condition', ownership_status: 'ownershipStatus', reading_status: 'readingStatus', lending_status: 'lendingStatus', rating: 'rating', review: 'review', tags: 'tags' }
+    for (const [from, to] of Object.entries(map)) if (data[from] !== undefined) update[to] = from === 'genre' && Array.isArray(data[from]) ? data[from].join(', ') : data[from]
+    const rows = await db.update(neonBooks).set(update).where(and(eq(neonBooks.id, id), eq(neonBooks.userId, user.id))).returning({ id: neonBooks.id })
+    if (!rows.length) throw new Error('Book not found')
+    revalidatePath('/dashboard'); revalidatePath(`/dashboard/books/${id}`); revalidatePath(`/books/${id}`); return { success: true }
+}
+
+export async function deleteBook(id: string) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized')
+    const rows = await db.delete(neonBooks).where(and(eq(neonBooks.id, id), eq(neonBooks.userId, user.id))).returning({ id: neonBooks.id })
+    if (!rows.length) throw new Error('Book not found')
+    revalidatePath('/dashboard'); revalidatePath('/dashboard/books'); return { success: true }
+}
+
 export async function getBook(id: string) {
     try {
         const user = await getUser()
@@ -255,7 +293,7 @@ export async function getBook(id: string) {
 
         const { data: book, error } = await supabase
             .from('books')
-            .select('*')
+            .select(BOOK_DETAIL_COLUMNS)
             .eq('id', id)
             .eq('user_id', user.id)
             .single()
@@ -272,7 +310,7 @@ export async function getBook(id: string) {
     }
 }
 
-export async function getUserBooks() {
+export async function getUserBooks(options?: { page?: number; limit?: number }) {
     try {
         const user = await getUser()
         if (!user) {
@@ -280,12 +318,16 @@ export async function getUserBooks() {
         }
 
         const supabase = await createClient()
+        const page = Math.max(1, options?.page || 1)
+        const limit = Math.min(100, Math.max(1, options?.limit || 50))
+        const offset = (page - 1) * limit
 
         const { data: books, error } = await supabase
             .from('books')
-            .select('*')
+            .select(BOOK_DETAIL_COLUMNS)
             .eq('user_id', user.id)
             .order('created_at', { ascending: false })
+            .range(offset, offset + limit - 1)
 
         if (error) {
             console.error("Supabase error:", error)

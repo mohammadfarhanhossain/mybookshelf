@@ -12,12 +12,12 @@ import Link from "next/link"
 
 interface PendingRequest {
     id: string
-    created_at: string
+    created_at: string | Date
     requester: {
         id: string
-        full_name?: string
+        full_name?: string | null
         username: string
-        profile_picture?: string
+        profile_picture?: string | null
     }
 }
 
@@ -32,7 +32,7 @@ export function PendingRequests({ requests }: PendingRequestsProps) {
                 <CardContent className="py-12 flex flex-col items-center justify-center text-center text-muted-foreground">
                     <Clock className="h-12 w-12 mb-4 opacity-20" />
                     <h3 className="text-lg font-medium text-foreground">No pending requests</h3>
-                    <p className="text-sm">When people send you friend requests, they'll appear here.</p>
+                    <p className="text-sm">When people send you friend requests, they&apos;ll appear here.</p>
                 </CardContent>
             </Card>
         )
@@ -91,7 +91,7 @@ function PendingRequestCard({ request }: { request: PendingRequest }) {
                 <div className="flex items-center gap-3">
                     <Link href={`/dashboard/users/${user.id}`}>
                         <Avatar className="h-10 w-10">
-                            <AvatarImage src={user.profile_picture} alt={user.full_name || user.username} />
+                            <AvatarImage src={user.profile_picture || undefined} alt={user.full_name || user.username} />
                             <AvatarFallback>{initials}</AvatarFallback>
                         </Avatar>
                     </Link>

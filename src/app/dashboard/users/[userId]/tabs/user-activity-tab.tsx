@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import Image from "next/image"
-import { createClient } from "@/lib/supabase/client"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDistanceToNow } from "@/lib/utils"
@@ -66,24 +65,9 @@ export function UserActivityTab({ userId }: UserActivityTabProps) {
     useEffect(() => {
         async function fetchActivities() {
             setLoading(true)
-            const supabase = createClient()
-
-            const { data } = await supabase
-                .from('activities')
-                .select(`
-                    id,
-                    activity_type,
-                    created_at,
-                    metadata,
-                    book:book_id (id, title, author, cover_image),
-                    related_user:related_user_id (id, username, full_name, profile_picture)
-                `)
-                .eq('user_id', userId)
-                .eq('is_public', true)
-                .order('created_at', { ascending: false })
-                .limit(20)
-
-            setActivities((data as Activity[]) || [])
+            const response = await fetch(`/api/activity/user/${userId}`)
+            const data = response.ok ? await response.json() : { activities: [] }
+            setActivities((data.activities as Activity[]) || [])
             setLoading(false)
         }
 

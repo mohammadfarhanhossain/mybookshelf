@@ -51,36 +51,41 @@ export function JourneyTimeline({
     const [isLoading, setIsLoading] = useState(true)
     const [filter, setFilter] = useState<FilterType>('all')
 
-    useEffect(() => {
-        loadJourneys()
-    }, [bookId, userId])
-
     const loadJourneys = async () => {
         setIsLoading(true)
         try {
             const data = await getAllJourneys(bookId, userId)
 
-            // Calculate progress for each journey
+            // Calculate progress for each journey with a single batch query (P1-2)
             const supabase = createClient()
-            const journeysWithProgress = await Promise.all(
-                data.map(async (journey) => {
-                    // Get max end_page from sessions for this journey
-                    const { data: sessions } = await supabase
-                        .from('reading_sessions')
-                        .select('end_page')
-                        .eq('journey_id', journey.id)
-                        .order('end_page', { ascending: false })
-                        .limit(1) as { data: { end_page: number }[] | null }
+            const journeyIds = (data || []).map(j => j.id)
+            const maxPages: Record<string, number> = {}
 
-                    const currentPage = sessions?.[0]?.end_page || 0
-                    const progress = totalPages ? Math.min((currentPage / totalPages) * 100, 100) : 0
+            if (journeyIds.length > 0) {
+                const { data: sessions } = await supabase
+                    .from('reading_sessions')
+                    .select('journey_id, end_page')
+                    .in('journey_id', journeyIds)
 
-                    return {
-                        ...journey,
-                        progress
+                if (sessions) {
+                    for (const s of sessions) {
+                        const jId = (s as any).journey_id
+                        const endP = (s as any).end_page || 0
+                        if (jId && endP > (maxPages[jId] || 0)) {
+                            maxPages[jId] = endP
+                        }
                     }
-                })
-            )
+                }
+            }
+
+            const journeysWithProgress = (data || []).map((journey) => {
+                const currentPage = maxPages[journey.id] || 0
+                const progress = totalPages ? Math.min((currentPage / totalPages) * 100, 100) : 0
+                return {
+                    ...journey,
+                    progress
+                }
+            })
 
             setJourneys(journeysWithProgress)
 
@@ -112,6 +117,11 @@ export function JourneyTimeline({
             setIsLoading(false)
         }
     }
+
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount flips loading synchronously by design
+        loadJourneys()
+    }, [bookId, userId])
 
     const handleSelectJourney = (journey: JourneyWithProgress) => {
         setSelectedJourneyId(journey.id)
@@ -241,7 +251,7 @@ export function JourneyTimeline({
             {!isLoading && journeys.length === 0 && (
                 <div className="text-center py-8 text-muted-foreground">
                     <p>No reading journeys yet</p>
-                    <p className="text-sm mt-2">Click the "+ New Journey" card to start!</p>
+                    <p className="text-sm mt-2">Click the &quot;+ New Journey&quot; card to start!</p>
                 </div>
             )}
 

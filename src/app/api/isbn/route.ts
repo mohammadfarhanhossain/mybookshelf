@@ -91,25 +91,26 @@ async function fetchFromGoogleBooks(isbn: string): Promise<BookData | null> {
 
 // Validate ISBN format
 function isValidISBN(isbn: string): boolean {
-    // Remove hyphens and spaces
-    const cleanISBN = isbn.replace(/[-\s]/g, "")
+    const cleanISBN = isbn.replace(/[-\s]/g, "").toUpperCase()
 
-    // Check if it's ISBN-10 or ISBN-13
+    // Strictly 10 or 13 digits (X allowed as 10th char)
+    if (!/^(?:\d{9}[\dX]|\d{13})$/.test(cleanISBN)) {
+        return false
+    }
+
     if (cleanISBN.length === 10) {
-        // ISBN-10 validation
         let sum = 0
         for (let i = 0; i < 9; i++) {
             const digit = parseInt(cleanISBN[i], 10)
             if (isNaN(digit)) return false
             sum += digit * (10 - i)
         }
-        const lastChar = cleanISBN[9].toUpperCase()
+        const lastChar = cleanISBN[9]
         const lastDigit = lastChar === "X" ? 10 : parseInt(lastChar, 10)
-        if (isNaN(lastDigit) && lastChar !== "X") return false
+        if (isNaN(lastDigit)) return false
         sum += lastDigit
         return sum % 11 === 0
     } else if (cleanISBN.length === 13) {
-        // ISBN-13 validation
         let sum = 0
         for (let i = 0; i < 13; i++) {
             const digit = parseInt(cleanISBN[i], 10)
@@ -134,12 +135,12 @@ export async function GET(request: NextRequest) {
     }
 
     // Clean ISBN
-    const cleanISBN = isbn.replace(/[-\s]/g, "")
+    const cleanISBN = isbn.replace(/[-\s]/g, "").trim().toUpperCase()
 
-    // Validate ISBN
-    if (!isValidISBN(cleanISBN)) {
+    // Validate ISBN format strictly before making any external calls
+    if (!/^(?:\d{9}[\dX]|\d{13})$/.test(cleanISBN) || !isValidISBN(cleanISBN)) {
         return NextResponse.json(
-            { error: "Invalid ISBN format" },
+            { error: "Invalid ISBN format. Must be a valid 10 or 13 digit ISBN." },
             { status: 400 }
         )
     }

@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useTransition } from "react"
+import { useState, useTransition, useOptimistic } from "react"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
@@ -103,15 +103,33 @@ export function PostCard({ post, currentUserId, onDelete }: PostCardProps) {
     const [isDeleting, setIsDeleting] = useState(false)
     const [showDeleteDialog, setShowDeleteDialog] = useState(false)
 
+    // React 19 useOptimistic for instant 0ms interactions
+    const [optimisticState, setOptimisticState] = useOptimistic(
+        {
+            liked,
+            likeCount,
+            bookmarked,
+            reposted,
+        },
+        (state, update: Partial<{ liked: boolean; likeCount: number; bookmarked: boolean; reposted: boolean }>) => ({
+            ...state,
+            ...update,
+        })
+    )
+
     const isOwner = post.user.id === currentUserId
 
     const handleLike = () => {
+        const nextLiked = !optimisticState.liked
+        const nextCount = nextLiked ? optimisticState.likeCount + 1 : Math.max(0, optimisticState.likeCount - 1)
+
         startTransition(async () => {
+            setOptimisticState({ liked: nextLiked, likeCount: nextCount })
             try {
                 if (liked) {
                     await unlikePost(post.id)
                     setLiked(false)
-                    setLikeCount(prev => prev - 1)
+                    setLikeCount(prev => Math.max(0, prev - 1))
                 } else {
                     await likePost(post.id)
                     setLiked(true)
@@ -124,7 +142,10 @@ export function PostCard({ post, currentUserId, onDelete }: PostCardProps) {
     }
 
     const handleBookmark = () => {
+        const nextBookmarked = !optimisticState.bookmarked
+
         startTransition(async () => {
+            setOptimisticState({ bookmarked: nextBookmarked })
             try {
                 if (bookmarked) {
                     await unbookmarkPost(post.id)
@@ -142,7 +163,10 @@ export function PostCard({ post, currentUserId, onDelete }: PostCardProps) {
     }
 
     const handleRepost = () => {
+        const nextReposted = !optimisticState.reposted
+
         startTransition(async () => {
+            setOptimisticState({ reposted: nextReposted })
             try {
                 if (reposted) {
                     await unrepost(post.id)
@@ -349,16 +373,11 @@ export function PostCard({ post, currentUserId, onDelete }: PostCardProps) {
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className={`gap-1.5 ${liked ? 'text-red-500 hover:text-red-600' : 'hover:text-red-500'}`}
+                                className={`gap-1.5 transition-colors ${optimisticState.liked ? 'text-red-500 hover:text-red-600' : 'hover:text-red-500'}`}
                                 onClick={handleLike}
-                                disabled={isPending}
                             >
-                                {isPending ? (
-                                    <Loader2 className="h-4 w-4 animate-spin" />
-                                ) : (
-                                    <Heart className={`h-4 w-4 ${liked ? 'fill-current' : ''}`} />
-                                )}
-                                {likeCount > 0 && <span className="text-xs">{likeCount}</span>}
+                                <Heart className={`h-4 w-4 ${optimisticState.liked ? 'fill-current' : ''}`} />
+                                {optimisticState.likeCount > 0 && <span className="text-xs">{optimisticState.likeCount}</span>}
                             </Button>
                             <Button
                                 variant="ghost"
@@ -372,23 +391,22 @@ export function PostCard({ post, currentUserId, onDelete }: PostCardProps) {
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className={`gap-1.5 ${reposted ? 'text-green-500 hover:text-green-600' : 'hover:text-green-500'}`}
+                                className={`gap-1.5 transition-colors ${optimisticState.reposted ? 'text-green-500 hover:text-green-600' : 'hover:text-green-500'}`}
                                 onClick={handleRepost}
-                                disabled={isPending || isOwner}
-                                title={isOwner ? "You can't repost your own post" : reposted ? "Remove repost" : "Repost"}
+                                disabled={isOwner}
+                                title={isOwner ? "You can't repost your own post" : optimisticState.reposted ? "Remove repost" : "Repost"}
                             >
-                                <Repeat2 className={`h-4 w-4 ${reposted ? 'stroke-[2.5]' : ''}`} />
+                                <Repeat2 className={`h-4 w-4 ${optimisticState.reposted ? 'stroke-[2.5]' : ''}`} />
                             </Button>
                         </div>
                         <div className="flex items-center gap-1">
                             <Button
                                 variant="ghost"
                                 size="sm"
-                                className={`gap-1.5 ${bookmarked ? 'text-yellow-500 hover:text-yellow-600' : 'hover:text-yellow-500'}`}
+                                className={`gap-1.5 transition-colors ${optimisticState.bookmarked ? 'text-yellow-500 hover:text-yellow-600' : 'hover:text-yellow-500'}`}
                                 onClick={handleBookmark}
-                                disabled={isPending}
                             >
-                                <Bookmark className={`h-4 w-4 ${bookmarked ? 'fill-current' : ''}`} />
+                                <Bookmark className={`h-4 w-4 ${optimisticState.bookmarked ? 'fill-current' : ''}`} />
                             </Button>
                             <Button
                                 variant="ghost"

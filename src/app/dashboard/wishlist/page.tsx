@@ -1,4 +1,7 @@
-import { createClient, getUser } from "@/lib/supabase/server"
+import { getUser } from "@/lib/supabase/server"
+import { db } from "@/lib/db"
+import { books as neonBooks } from "@/lib/db/schema"
+import { and, desc, eq } from "drizzle-orm"
 import { BookCard } from "@/components/books/book-card"
 import { SearchX } from "lucide-react"
 import Link from "next/link"
@@ -8,17 +11,8 @@ export default async function WishlistPage() {
     const user = await getUser()
     if (!user) return null
 
-    const supabase = await createClient()
-
-    // Fetch wishlist books
-    const { data: books } = await supabase
-        .from('books')
-        .select('*')
-        .eq('user_id', user.id)
-        .eq('ownership_status', 'wishlist')
-        .order('created_at', { ascending: false })
-
-    const wishlistBooks = books || []
+    const books = await db.select().from(neonBooks).where(and(eq(neonBooks.userId, user.id), eq(neonBooks.ownershipStatus, "wishlist"))).orderBy(desc(neonBooks.createdAt))
+    const wishlistBooks = books.map((b) => ({ ...b, _id: b.id, user_id: b.userId, cover_image: b.coverImage, ownership_status: b.ownershipStatus, reading_status: b.readingStatus, lending_status: b.lendingStatus, created_at: b.createdAt, updated_at: b.updatedAt }))
 
     return (
         <div className="flex flex-col gap-6">
@@ -32,7 +26,7 @@ export default async function WishlistPage() {
                     <div className="space-y-2 max-w-sm">
                         <h3 className="text-xl font-semibold">Your wishlist is empty</h3>
                         <p className="text-muted-foreground">
-                            Keep track of books you want to read. Search for any book and click "Add to Wishlist".
+                            Keep track of books you want to read. Search for any book and click &quot;Add to Wishlist&quot;.
                         </p>
                     </div>
                     <Button asChild>

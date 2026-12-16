@@ -33,25 +33,28 @@ npm install
 
 ### 3. Environment variables
 
-Create `.env.local` in the project root:
+Create `.env.local` by copying `.env.example`:
 
+```bash
+cp .env.example .env.local
+```
+
+Fill in your project credentials:
 ```bash
 NEXT_PUBLIC_SUPABASE_URL=https://<your-project>.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=<your-anon-key>
 UPLOADTHING_TOKEN=<your-uploadthing-token>
+ANTHROPIC_API_KEY=<your-anthropic-api-key> # Optional: for in-app AI insights & recommendations
 ```
 
 ### 4. Database
 
-Run the SQL files in `supabase/migrations/` in your Supabase project, using the SQL editor or the Supabase CLI, in this order:
+Run the migrations in `supabase/migrations/` in numerical order (001 to 025). The old redundant migration `000_full_migration.sql` has been archived in `supabase/archive/`, and social features have been renumbered to run cleanly after books creation.
 
-1. `001_create_profiles.sql`, then `002` to `005`
-2. `001_social_features.sql`. It changes the tables created by `002`, so it has to run after them.
-3. `006` to `019`, in number order
-
-Skip `000_full_migration.sql`. It repeats `001` to `005` and fails if you run it alongside them.
-
-> Known issue: the migration files may not exactly match the production database. See P0-6 and P2-8 in the [scaling plan](docs/SCALING_PLAN.md).
+Alternatively, apply using the Supabase CLI:
+```bash
+supabase db push
+```
 
 ### 5. Run
 
@@ -69,6 +72,8 @@ Open http://localhost:3000 and register an account.
 | `npm run build` | Build for production |
 | `npm run start` | Run the production build |
 | `npm run lint` | Run ESLint |
+| `npm run typecheck` | Run TypeScript type checking |
+| `npm test` | Run unit tests with Vitest |
 
 ## Project structure
 

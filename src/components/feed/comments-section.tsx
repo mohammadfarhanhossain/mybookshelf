@@ -14,16 +14,16 @@ import { MentionTextarea } from "@/components/ui/mention-textarea"
 interface Comment {
     id: string
     content: string
-    created_at: string
+    created_at: string | Date
     isOwn: boolean
     parentId: string | null
     likesCount: number
     isLiked: boolean
     user: {
         id: string
-        full_name?: string
+        full_name?: string | null
         username: string
-        profile_picture?: string
+        profile_picture?: string | null
     }
 }
 
@@ -42,10 +42,6 @@ export function CommentsSection({ postId, onCommentAdded }: CommentsSectionProps
     const [isLoading, setIsLoading] = useState(true)
     const [isPending, startTransition] = useTransition()
 
-    useEffect(() => {
-        loadComments()
-    }, [postId])
-
     const loadComments = async () => {
         setIsLoading(true)
         try {
@@ -57,6 +53,11 @@ export function CommentsSection({ postId, onCommentAdded }: CommentsSectionProps
             setIsLoading(false)
         }
     }
+
+    useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount flips loading synchronously by design
+        loadComments()
+    }, [postId])
 
     const handleSubmit = (e: React.FormEvent) => {
         e.preventDefault()
@@ -227,7 +228,7 @@ function CommentItem({
             <div className="flex gap-3">
                 <Link href={`/dashboard/users/${comment.user.id}`}>
                     <Avatar className="h-8 w-8">
-                        <AvatarImage src={comment.user.profile_picture} alt={comment.user.full_name || comment.user.username} />
+                        <AvatarImage src={comment.user.profile_picture || undefined} alt={comment.user.full_name || comment.user.username} />
                         <AvatarFallback className="text-xs">{initials}</AvatarFallback>
                     </Avatar>
                 </Link>

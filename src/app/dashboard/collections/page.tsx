@@ -16,7 +16,10 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { Separator } from "@/components/ui/separator"
-import { createClient, getUser } from "@/lib/supabase/server"
+import { getUser } from "@/lib/supabase/server"
+import { db } from "@/lib/db"
+import { collectionBooks, collections } from "@/lib/db/schema"
+import { eq, asc, count } from "drizzle-orm"
 import { CreateCollectionDialog } from "@/components/collections/create-collection-dialog"
 import { DeleteCollectionAction } from "@/components/collections/delete-collection-action"
 
@@ -24,21 +27,7 @@ export default async function CollectionsPage() {
     const user = await getUser()
     if (!user) return null
 
-    const supabase = await createClient()
-
-    // Fetch collections for the current user with book counts
-    const { data: collections } = await supabase
-        .from('collections')
-        .select(`
-            *,
-            collection_books (
-                id
-            )
-        `)
-        .eq('user_id', user.id)
-        .order('name', { ascending: true })
-
-    const collectionsList = collections || []
+    const collectionsList = await db.select({ id: collections.id, name: collections.name, description: collections.description, is_public: collections.isPublic, collection_books: count(collectionBooks.id) }).from(collections).leftJoin(collectionBooks, eq(collectionBooks.collectionId, collections.id)).where(eq(collections.userId, user.id)).groupBy(collections.id).orderBy(asc(collections.name))
 
     return (
         <div className="flex flex-col gap-6">
@@ -61,7 +50,7 @@ export default async function CollectionsPage() {
                     <div className="max-w-md space-y-2">
                         <h3 className="text-xl font-bold">Organize your library</h3>
                         <p className="text-muted-foreground">
-                            Collections help you group books together. Create lists like "Summer Reads", "Sci-Fi Favorites", or "To Buy".
+                            Collections help you group books together. Create lists like &quot;Summer Reads&quot;, &quot;Sci-Fi Favorites&quot;, or &quot;To Buy&quot;.
                         </p>
                     </div>
                     <CreateCollectionDialog />
@@ -102,7 +91,7 @@ export default async function CollectionsPage() {
                                 <div className="flex space-x-4 text-sm text-muted-foreground">
                                     <div className="flex items-center">
                                         <BookIcon className="mr-1 h-3 w-3" />
-                                        {collection.collection_books?.length || 0} books
+                                        {collection.collection_books || 0} books
                                     </div>
                                 </div>
                             </CardContent>

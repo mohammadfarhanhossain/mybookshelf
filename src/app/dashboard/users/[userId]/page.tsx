@@ -32,10 +32,28 @@ async function ProfileContainer({
     userId: string
     currentUserId: string 
 }) {
-    const profile = await getUserProfile(userId)
+    let profile = await getUserProfile(userId)
     
     if (!profile) {
-        notFound()
+        if (userId === currentUserId) {
+            profile = {
+                id: currentUserId,
+                username: "reader",
+                full_name: "My Account",
+                profile_picture: null,
+                bio: "Book enthusiast and reader.",
+                followersCount: 0,
+                followingCount: 0,
+                badges: [],
+                recentBooks: [],
+                isOwnProfile: true,
+                isFollowing: false,
+                isFriend: false,
+                friendshipStatus: null,
+            } as any
+        } else {
+            notFound()
+        }
     }
 
     const isOwnProfile = userId === currentUserId

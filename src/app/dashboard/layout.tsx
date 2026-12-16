@@ -10,7 +10,8 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { createClient } from "@/lib/supabase/server"
+import { getUser } from "@/lib/supabase/server"
+import { destroySession } from "@/lib/auth/session"
 import { redirect } from "next/navigation"
 import { GlobalSearch } from "@/components/search/global-search"
 import { NotificationBell } from "@/components/notifications/notification-bell"
@@ -19,8 +20,7 @@ import { SidebarNav, MobileNav } from "@/components/navigation/dashboard-nav"
 
 async function signOut() {
     "use server"
-    const supabase = await createClient()
-    await supabase.auth.signOut()
+    await destroySession()
     redirect("/login")
 }
 
@@ -29,8 +29,7 @@ export default async function DashboardLayout({
 }: {
     children: React.ReactNode
 }) {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
+    const user = await getUser()
 
     if (!user) {
         redirect("/login")
@@ -83,15 +82,10 @@ export default async function DashboardLayout({
                                     <Link href="/dashboard/analytics">Analytics</Link>
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator />
-                                <form
-                                    action={async () => {
-                                        "use server"
-                                        await signOut()
-                                    }}
-                                >
-                                    <button className="w-full text-left" type="submit">
-                                        <DropdownMenuItem>Logout</DropdownMenuItem>
-                                    </button>
+                                <form action={signOut}>
+                                    <DropdownMenuItem asChild>
+                                        <button className="w-full cursor-pointer text-left" type="submit">Logout</button>
+                                    </DropdownMenuItem>
                                 </form>
                             </DropdownMenuContent>
                         </DropdownMenu>

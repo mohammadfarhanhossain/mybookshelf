@@ -49,3 +49,17 @@ export function formatDate(date: Date): string {
         year: "numeric"
     }).format(date)
 }
+
+/**
+ * Sanitizes user input for safe interpolation into PostgREST filter strings (.or(), .ilike()).
+ * Strips `,`, `(`, `)`, `*`, `%`, `\`, `"`, `.` so user text cannot break out of filters or inject commands.
+ */
+export function sanitizeFilterValue(value: string): string {
+    if (!value) return ""
+    return value.replace(/[,()*%\\".]/g, "").trim()
+}
+
+export function isValidUUID(id: string): boolean {
+    if (!id || typeof id !== "string") return false
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)
+}

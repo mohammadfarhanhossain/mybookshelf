@@ -2,6 +2,9 @@
 
 import { createClient, getUser } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
+import { db } from "@/lib/db"
+import { books, readingJourneys, readingThoughts } from "@/lib/db/schema"
+import { and, desc, eq } from "drizzle-orm"
 
 // Types
 export type VisibilityLevel = 'public' | 'connections' | 'private'
@@ -38,7 +41,7 @@ export interface ReadingJourney {
 }
 
 // Create a new reading journey (reading season)
-export async function createNewJourney(
+async function createNewJourneyLegacy(
     bookId: string,
     visibility: VisibilityLevel = 'public',
     sessionName?: string
@@ -116,7 +119,7 @@ export async function createNewJourney(
 }
 
 // Get active journey for a book
-export async function getActiveJourney(bookId: string): Promise<ReadingJourney | null> {
+async function getActiveJourneyLegacy(bookId: string): Promise<ReadingJourney | null> {
     try {
         const user = await getUser()
         if (!user) return null
@@ -151,7 +154,7 @@ export async function getActiveJourney(bookId: string): Promise<ReadingJourney |
 }
 
 // Get all journeys for a book (with privacy filtering)
-export async function getAllJourneys(
+async function getAllJourneysLegacy(
     bookId: string,
     userId?: string
 ): Promise<ReadingJourney[]> {
@@ -199,8 +202,17 @@ export async function getAllJourneys(
     }
 }
 
+export async function createNewJourney(bookId: string, visibility: VisibilityLevel = 'public', sessionName?: string): Promise<{ success: boolean; journeyId?: string; error?: string; activeJourneyId?: string }> {
+    try { const user = await getUser(); if (!user) throw new Error('Not authenticated'); const existing = await db.select({ id: readingJourneys.id }).from(readingJourneys).where(and(eq(readingJourneys.bookId, bookId), eq(readingJourneys.userId, user.id))); const name = sessionName || (existing.length ? `Re-read #${existing.length + 1}` : 'First Read'); const [j] = await db.insert(readingJourneys).values({ bookId, userId: user.id, status: 'active', visibility, sessionName: name }).returning({ id: readingJourneys.id }); await db.update(books).set({ readingStatus: 'currently_reading', updatedAt: new Date() }).where(and(eq(books.id, bookId), eq(books.userId, user.id))); revalidatePath(`/dashboard/books/${bookId}`); return { success: true, journeyId: j.id } } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to create journey' } }
+}
+const journeyShape = (j: any): ReadingJourney => ({ id: j.id, book_id: j.bookId, user_id: j.userId, status: j.status, visibility: j.visibility, started_at: j.startedAt, finished_at: j.finishedAt, rating: j.rating, review: j.review, session_name: j.sessionName, abandon_reason: j.abandonReason, is_hidden_by_owner: j.isHiddenByOwner, created_at: j.createdAt, updated_at: j.updatedAt })
+export async function getActiveJourney(bookId: string): Promise<ReadingJourney | null> { const user = await getUser(); if (!user) return null; const [j] = await db.select().from(readingJourneys).where(and(eq(readingJourneys.bookId, bookId), eq(readingJourneys.userId, user.id), eq(readingJourneys.status, 'active'))).orderBy(desc(readingJourneys.startedAt)).limit(1); return j ? journeyShape(j) : null }
+export async function getAllJourneys(bookId: string, userId?: string): Promise<ReadingJourney[]> { const user = await getUser(); if (!user) return []; const owner = userId || user.id; const rows = await db.select().from(readingJourneys).where(and(eq(readingJourneys.bookId, bookId), eq(readingJourneys.userId, owner))).orderBy(desc(readingJourneys.startedAt)); return rows.map(journeyShape) }
+export async function completeJourney(journeyId:string,rating?:number,review?:string):Promise<{success:boolean;error?:string}>{try{const u=await getUser();if(!u)throw new Error('Not authenticated');const [j]=await db.select().from(readingJourneys).where(and(eq(readingJourneys.id,journeyId),eq(readingJourneys.userId,u.id))).limit(1);if(!j)throw new Error('Journey not found');await db.update(readingJourneys).set({status:'completed',finishedAt:new Date(),rating:rating||null,review:review||null,updatedAt:new Date()}).where(eq(readingJourneys.id,journeyId));await db.update(books).set({readingStatus:'completed',updatedAt:new Date()}).where(and(eq(books.id,j.bookId),eq(books.userId,u.id)));revalidatePath(`/dashboard/books/${j.bookId}`);revalidatePath('/dashboard');return{success:true}}catch(e){return{success:false,error:e instanceof Error?e.message:'Failed to complete journey'}}}
+export async function archiveJourney(journeyId:string):Promise<{success:boolean;error?:string}>{const u=await getUser();if(!u)return{success:false,error:'Not authenticated'};const [j]=await db.select().from(readingJourneys).where(and(eq(readingJourneys.id,journeyId),eq(readingJourneys.userId,u.id))).limit(1);if(!j)return{success:false,error:'Journey not found'};await db.update(readingJourneys).set({status:'archived',updatedAt:new Date()}).where(eq(readingJourneys.id,journeyId));return{success:true}}
+
 // Get a specific journey by ID
-export async function getJourneyById(journeyId: string): Promise<ReadingJourney | null> {
+async function getJourneyByIdLegacy(journeyId: string): Promise<ReadingJourney | null> {
     try {
         const supabase = await createClient()
 
@@ -228,7 +240,7 @@ export async function getJourneyById(journeyId: string): Promise<ReadingJourney 
 }
 
 // Complete a journey
-export async function completeJourney(
+async function completeJourneyLegacy(
     journeyId: string,
     rating?: number,
     review?: string
@@ -302,7 +314,7 @@ export async function completeJourney(
 }
 
 // Archive a journey
-export async function archiveJourney(journeyId: string): Promise<{ success: boolean; error?: string }> {
+async function archiveJourneyLegacy(journeyId: string): Promise<{ success: boolean; error?: string }> {
     try {
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
@@ -363,7 +375,7 @@ export async function archiveJourney(journeyId: string): Promise<{ success: bool
 }
 
 // Reopen a journey (from archived/completed to active)
-export async function reopenJourney(journeyId: string): Promise<{ success: boolean; error?: string; activeJourneyId?: string }> {
+async function reopenJourneyLegacy(journeyId: string): Promise<{ success: boolean; error?: string; activeJourneyId?: string }> {
     try {
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
@@ -402,7 +414,7 @@ export async function reopenJourney(journeyId: string): Promise<{ success: boole
 }
 
 // Delete a journey (creator only)
-export async function deleteJourney(journeyId: string): Promise<{ success: boolean; error?: string }> {
+async function deleteJourneyLegacy(journeyId: string): Promise<{ success: boolean; error?: string }> {
     try {
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
@@ -489,7 +501,7 @@ export async function hideJourneyFromOwner(
 }
 
 // Update journey visibility
-export async function updateJourneyVisibility(
+async function updateJourneyVisibilityLegacy(
     journeyId: string,
     visibility: VisibilityLevel
 ): Promise<{ success: boolean; error?: string }> {
@@ -519,6 +531,70 @@ export async function updateJourneyVisibility(
         console.error("Error updating journey visibility:", error)
         return { success: false, error: error instanceof Error ? error.message : "Failed to update visibility" }
     }
+}
+
+export async function getJourneyById(journeyId: string): Promise<ReadingJourney | null> {
+    const user = await getUser()
+    if (!user) return null
+    const [journey] = await db.select().from(readingJourneys).where(and(eq(readingJourneys.id, journeyId), eq(readingJourneys.userId, user.id))).limit(1)
+    return journey ? journeyShape(journey) : null
+}
+
+export async function reopenJourney(journeyId: string): Promise<{ success: boolean; error?: string; activeJourneyId?: string }> {
+    try {
+        const user = await getUser()
+        if (!user) throw new Error('Not authenticated')
+        const [journey] = await db.select().from(readingJourneys).where(and(eq(readingJourneys.id, journeyId), eq(readingJourneys.userId, user.id))).limit(1)
+        if (!journey) throw new Error('Journey not found')
+        await db.update(readingJourneys).set({ status: 'active', finishedAt: null, abandonReason: null, updatedAt: new Date() }).where(eq(readingJourneys.id, journeyId))
+        await db.update(books).set({ readingStatus: 'currently_reading', updatedAt: new Date() }).where(and(eq(books.id, journey.bookId), eq(books.userId, user.id)))
+        revalidatePath(`/dashboard/books/${journey.bookId}`); revalidatePath('/dashboard')
+        return { success: true, activeJourneyId: journeyId }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to reopen journey' } }
+}
+
+export async function deleteJourney(journeyId: string): Promise<{ success: boolean; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        const [journey] = await db.select({ bookId: readingJourneys.bookId }).from(readingJourneys).where(and(eq(readingJourneys.id, journeyId), eq(readingJourneys.userId, user.id))).limit(1)
+        if (!journey) throw new Error('Journey not found')
+        await db.delete(readingJourneys).where(and(eq(readingJourneys.id, journeyId), eq(readingJourneys.userId, user.id)))
+        revalidatePath(`/dashboard/books/${journey.bookId}`); revalidatePath('/dashboard')
+        return { success: true }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to delete journey' } }
+}
+
+export async function updateJourneyVisibility(journeyId: string, visibility: VisibilityLevel): Promise<{ success: boolean; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        const [journey] = await db.select({ bookId: readingJourneys.bookId }).from(readingJourneys).where(and(eq(readingJourneys.id, journeyId), eq(readingJourneys.userId, user.id))).limit(1)
+        if (!journey) throw new Error('Journey not found')
+        await db.update(readingJourneys).set({ visibility, updatedAt: new Date() }).where(eq(readingJourneys.id, journeyId))
+        revalidatePath(`/dashboard/books/${journey.bookId}`); revalidatePath('/dashboard')
+        return { success: true }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to update visibility' } }
+}
+
+export async function updateJourneyName(journeyId: string, name: string): Promise<{ success: boolean; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        const [journey] = await db.select({ bookId: readingJourneys.bookId }).from(readingJourneys).where(and(eq(readingJourneys.id, journeyId), eq(readingJourneys.userId, user.id))).limit(1)
+        if (!journey) throw new Error('Journey not found')
+        await db.update(readingJourneys).set({ sessionName: name.trim() || null, updatedAt: new Date() }).where(eq(readingJourneys.id, journeyId))
+        revalidatePath(`/dashboard/books/${journey.bookId}`); revalidatePath('/dashboard')
+        return { success: true }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to update name' } }
+}
+
+export async function abandonJourney(journeyId: string, reason?: string): Promise<{ success: boolean; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        const [journey] = await db.select().from(readingJourneys).where(and(eq(readingJourneys.id, journeyId), eq(readingJourneys.userId, user.id), eq(readingJourneys.status, 'active'))).limit(1)
+        if (!journey) throw new Error('Active journey not found')
+        await db.update(readingJourneys).set({ status: 'abandoned', finishedAt: new Date(), abandonReason: reason || null, updatedAt: new Date() }).where(eq(readingJourneys.id, journeyId))
+        revalidatePath(`/dashboard/books/${journey.bookId}`); revalidatePath('/dashboard')
+        return { success: true }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to abandon journey' } }
 }
 
 // Get journey statistics
@@ -568,7 +644,7 @@ export async function getJourneyStats(journeyId: string) {
 }
 
 // Update journey session name
-export async function updateJourneyName(
+async function updateJourneyNameLegacy(
     journeyId: string,
     name: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -601,7 +677,7 @@ export async function updateJourneyName(
 }
 
 // Abandon a journey with optional reason
-export async function abandonJourney(
+async function abandonJourneyLegacy(
     journeyId: string,
     reason?: string
 ): Promise<{ success: boolean; error?: string }> {
@@ -648,7 +724,7 @@ interface AddQuickNoteParams {
 }
 
 // Add a quick note (stored as reading_thought with note_type = 'quick_note')
-export async function addQuickNote(params: AddQuickNoteParams): Promise<{ success: boolean; noteId?: string; error?: string }> {
+async function addQuickNoteLegacy(params: AddQuickNoteParams): Promise<{ success: boolean; noteId?: string; error?: string }> {
     try {
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
@@ -686,7 +762,7 @@ export async function addQuickNote(params: AddQuickNoteParams): Promise<{ succes
 }
 
 // Delete a quick note
-export async function deleteQuickNote(noteId: string): Promise<{ success: boolean; error?: string }> {
+async function deleteQuickNoteLegacy(noteId: string): Promise<{ success: boolean; error?: string }> {
     try {
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
@@ -715,7 +791,7 @@ export async function deleteQuickNote(noteId: string): Promise<{ success: boolea
 }
 
 // Toggle starred status on a note
-export async function toggleNoteStarred(noteId: string, isStarred: boolean): Promise<{ success: boolean; error?: string }> {
+async function toggleNoteStarredLegacy(noteId: string, isStarred: boolean): Promise<{ success: boolean; error?: string }> {
     try {
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
@@ -744,7 +820,7 @@ export async function toggleNoteStarred(noteId: string, isStarred: boolean): Pro
 }
 
 // Convert a quick note to a detailed thought
-export async function convertNoteToThought(noteId: string): Promise<{ success: boolean; error?: string }> {
+async function convertNoteToThoughtLegacy(noteId: string): Promise<{ success: boolean; error?: string }> {
     try {
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
@@ -774,4 +850,44 @@ export async function convertNoteToThought(noteId: string): Promise<{ success: b
         console.error("Error converting note to thought:", error)
         return { success: false, error: error instanceof Error ? error.message : "Failed to convert note" }
     }
+}
+
+export async function addQuickNote(params: AddQuickNoteParams): Promise<{ success: boolean; noteId?: string; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        if (!params.content.trim() || params.content.length > 280) return { success: false, error: 'Quick notes must be 1–280 characters' }
+        const [note] = await db.insert(readingThoughts).values({ journeyId: params.journeyId, bookId: params.bookId, userId: user.id, thought: params.content.trim(), pageNumber: params.pageNumber ?? null, noteType: 'quick_note', isStarred: false }).returning({ id: readingThoughts.id })
+        revalidatePath(`/dashboard/books/${params.bookId}`)
+        return { success: true, noteId: note.id }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to add note' } }
+}
+
+export async function deleteQuickNote(noteId: string): Promise<{ success: boolean; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        const [note] = await db.select({ bookId: readingThoughts.bookId }).from(readingThoughts).where(and(eq(readingThoughts.id, noteId), eq(readingThoughts.userId, user.id))).limit(1)
+        if (!note) throw new Error('Note not found')
+        await db.delete(readingThoughts).where(and(eq(readingThoughts.id, noteId), eq(readingThoughts.userId, user.id)))
+        revalidatePath(`/dashboard/books/${note.bookId}`); return { success: true }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to delete note' } }
+}
+
+export async function toggleNoteStarred(noteId: string, isStarred: boolean): Promise<{ success: boolean; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        const [note] = await db.select({ bookId: readingThoughts.bookId }).from(readingThoughts).where(and(eq(readingThoughts.id, noteId), eq(readingThoughts.userId, user.id))).limit(1)
+        if (!note) throw new Error('Note not found')
+        await db.update(readingThoughts).set({ isStarred }).where(and(eq(readingThoughts.id, noteId), eq(readingThoughts.userId, user.id)))
+        revalidatePath(`/dashboard/books/${note.bookId}`); return { success: true }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to update note' } }
+}
+
+export async function convertNoteToThought(noteId: string): Promise<{ success: boolean; error?: string }> {
+    try {
+        const user = await getUser(); if (!user) throw new Error('Not authenticated')
+        const [note] = await db.select({ bookId: readingThoughts.bookId }).from(readingThoughts).where(and(eq(readingThoughts.id, noteId), eq(readingThoughts.userId, user.id), eq(readingThoughts.noteType, 'quick_note'))).limit(1)
+        if (!note) throw new Error('Quick note not found')
+        await db.update(readingThoughts).set({ noteType: 'detailed_thought', isStarred: false }).where(and(eq(readingThoughts.id, noteId), eq(readingThoughts.userId, user.id)))
+        revalidatePath(`/dashboard/books/${note.bookId}`); return { success: true }
+    } catch (e) { return { success: false, error: e instanceof Error ? e.message : 'Failed to convert note' } }
 }

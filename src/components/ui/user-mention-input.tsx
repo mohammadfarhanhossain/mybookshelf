@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import { Input } from "@/components/ui/input"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { searchUsersForMention } from "@/app/actions/social"
+import { searchUsersForMention } from "@/app/actions/mentions"
 import { cn } from "@/lib/utils"
 import { Loader2, AtSign } from "lucide-react"
 
@@ -141,12 +141,13 @@ export function UserMentionInput({
         return () => document.removeEventListener('mousedown', handleClickOutside)
     }, [])
 
-    // Sync external value changes
-    useEffect(() => {
-        if (value !== inputValue) {
-            setInputValue(value)
-        }
-    }, [value])
+    // Sync external value changes during render (React-recommended
+    // state-adjustment pattern; avoids an effect-driven cascading render).
+    const [prevValue, setPrevValue] = useState(value)
+    if (value !== prevValue) {
+        setPrevValue(value)
+        setInputValue(value)
+    }
 
     return (
         <div className="relative">

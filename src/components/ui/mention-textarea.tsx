@@ -4,7 +4,7 @@ import * as React from "react"
 import { useState, useRef, useEffect, useCallback } from "react"
 import { Textarea } from "@/components/ui/textarea"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { searchUsersForMention } from "@/app/actions/social"
+import { searchUsersForMention } from "@/app/actions/mentions"
 import { cn } from "@/lib/utils"
 import { Loader2 } from "lucide-react"
 

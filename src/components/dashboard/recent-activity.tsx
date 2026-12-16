@@ -5,31 +5,16 @@ import Link from "next/link"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
-import { createClient } from "@/lib/supabase/server"
+import { getUser } from "@/lib/supabase/server"
+import { db } from "@/lib/db"
+import { books, posts } from "@/lib/db/schema"
+import { desc, eq } from "drizzle-orm"
 
 export async function RecentActivity() {
-    const supabase = await createClient()
-    const { data: { user } } = await supabase.auth.getUser()
-
+    const user = await getUser()
     if (!user) return null
-
-    // Fetch recent posts (activities)
-    const { data: activities, error } = await supabase
-        .from("posts")
-        .select(`
-            id,
-            content,
-            type,
-            metadata,
-            created_at,
-            books (
-                title,
-                cover_image
-            )
-        `)
-        .eq("user_id", user.id)
-        .order("created_at", { ascending: false })
-        .limit(5)
+    const rows = await db.select({ id: posts.id, content: posts.content, type: posts.visibility, created_at: posts.createdAt, book_title: books.title }).from(posts).leftJoin(books, eq(books.id, posts.bookId)).where(eq(posts.userId, user.id)).orderBy(desc(posts.createdAt)).limit(5)
+    const activities = rows.map(a => ({ ...a, books: a.book_title ? { title: a.book_title } : null }))
 
     return (
         <Card className="col-span-1 md:col-span-1 lg:col-span-5">

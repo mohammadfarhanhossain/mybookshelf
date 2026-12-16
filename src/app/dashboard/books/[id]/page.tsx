@@ -1,6 +1,9 @@
 import { notFound } from "next/navigation"
-import { createClient, getUser } from "@/lib/supabase/server"
+import { getUser } from "@/lib/supabase/server"
 import { BookPageClient } from "@/components/books/book-page-client"
+import { db } from "@/lib/db"
+import { books, readingThoughts, bookReviews } from "@/lib/db/schema"
+import { and, asc, eq } from "drizzle-orm"
 
 interface BookPageProps {
     params: { id: string }
@@ -11,39 +14,20 @@ export default async function BookPage({ params, searchParams }: BookPageProps) 
     const user = await getUser()
     if (!user) return notFound()
 
-    const supabase = await createClient()
-
     // Await the params and searchParams objects before accessing properties
     const { id } = await params
     const { journey: journeyId, tab: defaultTab } = await searchParams
 
     // Fetch book with related data
-    const { data: book, error } = await supabase
-        .from('books')
-        .select('*')
-        .eq('id', id)
-        .eq('user_id', user.id)
-        .single()
-
-    if (error || !book) {
-        notFound()
-    }
+    const [bookRow] = await db.select().from(books).where(and(eq(books.id, id), eq(books.userId, user.id))).limit(1)
+    if (!bookRow) notFound()
+    const book = { ...bookRow, user_id: bookRow.userId, cover_image: bookRow.coverImage, reading_status: bookRow.readingStatus, ownership_status: bookRow.ownershipStatus, current_page: bookRow.currentPage, reading_started_at: bookRow.readingStartedAt, reading_finished_at: bookRow.readingFinishedAt }
 
     // Fetch reading thoughts (during-reading notes) - all for the book
-    const { data: thoughts } = await supabase
-        .from('reading_thoughts')
-        .select('*')
-        .eq('book_id', id)
-        .eq('user_id', user.id)
-        .order('page_number', { ascending: true, nullsFirst: false })
+    const thoughts = await db.select().from(readingThoughts).where(and(eq(readingThoughts.bookId, id), eq(readingThoughts.userId, user.id))).orderBy(asc(readingThoughts.pageNumber))
 
     // Fetch final review from book_reviews
-    const { data: finalReview } = await supabase
-        .from('book_reviews')
-        .select('*')
-        .eq('book_id', id)
-        .eq('user_id', user.id)
-        .single()
+    const [finalReview] = await db.select().from(bookReviews).where(and(eq(bookReviews.bookId, id), eq(bookReviews.userId, user.id))).limit(1)
 
     return (
         <BookPageClient

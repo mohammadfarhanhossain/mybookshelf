@@ -6,6 +6,7 @@ import { BookGrid } from "./book-grid"
 import { SearchForm } from "./search-form"
 import { TrendingSection } from "./trending-section"
 import { NearbySection } from "./nearby-section"
+import { AiShelfRecommendationsSection } from "./ai-shelf-recommendations"
 import { BookCardSkeleton } from "@/components/books/book-card-skeleton"
 
 interface DiscoverPageProps {
@@ -52,6 +53,9 @@ export default async function DiscoverPage({ searchParams }: DiscoverPageProps) 
                 </Suspense>
             ) : (
                 <div className="space-y-10">
+                    {/* AI Personalized Recommendations */}
+                    <AiShelfRecommendationsSection />
+
                     {/* Nearby Books */}
                     <Suspense fallback={<SectionSkeleton title="Books Near You" />}>
                         <NearbyBooksSection />

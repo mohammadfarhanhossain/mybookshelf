@@ -1,13 +1,17 @@
 "use server"
 
 import { createClient, getUser } from "@/lib/supabase/server"
+import { isValidUUID, sanitizeFilterValue } from "@/lib/utils"
 import { revalidatePath } from "next/cache"
+import { db } from "@/lib/db"
+import { books, profiles, bookReviews } from "@/lib/db/schema"
+import { and, asc, desc, eq, gte, ilike, ne, or } from "drizzle-orm"
 
 // =====================================================
 // GLOBAL BOOK DISCOVERY
 // =====================================================
 
-export async function discoverBooks(filters: {
+async function discoverBooksLegacy(filters: {
     query?: string
     genre?: string
     availableOnly?: boolean
@@ -24,21 +28,6 @@ export async function discoverBooks(filters: {
     const page = filters.page || 1
     const offset = (page - 1) * limit
 
-    // Get current user's location if needed
-    let userLat: number | null = null
-    let userLon: number | null = null
-    
-    if (filters.nearbyOnly && user) {
-        const { data: profile } = await supabase
-            .from('profiles')
-            .select('latitude, longitude')
-            .eq('id', user.id)
-            .single()
-        userLat = profile?.latitude
-        userLon = profile?.longitude
-    }
-
-    // Build query
     let query = supabase
         .from('books')
         .select(`
@@ -49,10 +38,11 @@ export async function discoverBooks(filters: {
             cover_image,
             genre,
             rating,
-            lending_status,
             is_available_for_lending,
+            lending_status,
             lending_condition,
             user_id,
+            created_at,
             owner:user_id (
                 id,
                 username,
@@ -65,11 +55,14 @@ export async function discoverBooks(filters: {
                 lending_reputation,
                 total_books_lent
             )
-        `)
+        `, { count: 'exact' })
 
     // Apply filters
     if (filters.query) {
-        query = query.or(`title.ilike.%${filters.query}%,author.ilike.%${filters.query}%,isbn.eq.${filters.query}`)
+        const sanitized = sanitizeFilterValue(filters.query)
+        if (sanitized) {
+            query = query.or(`title.ilike.%${sanitized}%,author.ilike.%${sanitized}%,isbn.eq.${sanitized}`)
+        }
     }
 
     if (filters.genre) {
@@ -98,45 +91,72 @@ export async function discoverBooks(filters: {
         query = query.order('title', { ascending: true })
     }
 
+    // Apply pagination
     query = query.range(offset, offset + limit - 1)
 
-    const { data: books, error } = await query
+    const { data: books, count, error } = await query
 
-    if (error) return { books: [], total: 0 }
-
-    // Post-process for distance filtering if needed
-    let processedBooks = books || []
-
-    if (filters.nearbyOnly && userLat && userLon) {
-        processedBooks = processedBooks
-            .map(book => {
-                const owner = book.owner as any
-                if (owner?.latitude && owner?.longitude) {
-                    const distance = calculateDistance(userLat!, userLon!, owner.latitude, owner.longitude)
-                    return { ...book, distance }
-                }
-                return { ...book, distance: null }
-            })
-            .filter(book => {
-                if (book.distance === null) return false
-                return book.distance <= (filters.maxDistance || 50)
-            })
-            .sort((a, b) => (a.distance || 999) - (b.distance || 999))
+    if (error) {
+        console.error("Discover books error:", error)
+        return { books: [], total: 0 }
     }
 
-    return { books: processedBooks, total: processedBooks.length }
+    let resultBooks = (books || []) as any[]
+
+    // If nearby filter is requested, calculate distance and filter
+    if (filters.nearbyOnly && user) {
+        const { data: userProfile } = await supabase
+            .from('profiles')
+            .select('latitude, longitude')
+            .eq('id', user.id)
+            .single()
+
+        if (userProfile?.latitude && userProfile?.longitude) {
+            const maxDist = filters.maxDistance || 50 // default 50km
+            resultBooks = (books || [])
+                .map(book => {
+                    const owner = book.owner as any
+                    if (!owner?.latitude || !owner?.longitude) return null
+
+                    const distance = calculateDistance(
+                        userProfile.latitude,
+                        userProfile.longitude,
+                        owner.latitude,
+                        owner.longitude
+                    )
+
+                    if (distance > maxDist) return null
+                    return { ...book, distance: Math.round(distance * 10) / 10 }
+                })
+                .filter((b): b is NonNullable<typeof b> => b !== null)
+                .sort((a, b) => (a.distance || 0) - (b.distance || 0))
+        }
+    }
+
+    return { books: resultBooks, total: count || resultBooks.length }
 }
 
-// Haversine formula for distance calculation
+export async function discoverBooks(filters: { query?: string; genre?: string; availableOnly?: boolean; nearbyOnly?: boolean; maxDistance?: number; minRating?: number; sortBy?: 'relevance' | 'distance' | 'rating' | 'newest'; page?: number }) {
+    const user = await getUser(); const limit = 20; const page = filters.page || 1; const conditions: any[] = []
+    if (user) conditions.push(ne(books.userId, user.id))
+    if (filters.query) { const raw = sanitizeFilterValue(filters.query); conditions.push(or(ilike(books.title, `%${raw}%`), ilike(books.author, `%${raw}%`), eq(books.isbn, raw))) }
+    if (filters.genre) conditions.push(ilike(books.genre, `%${sanitizeFilterValue(filters.genre)}%`))
+    if (filters.availableOnly) conditions.push(eq(books.lendingStatus, 'available'))
+    if (filters.minRating) conditions.push(eq(books.rating, filters.minRating))
+    const rows = await db.select({ id: books.id, title: books.title, author: books.author, isbn: books.isbn, cover_image: books.coverImage, genre: books.genre, rating: books.rating, lending_status: books.lendingStatus, user_id: books.userId, created_at: books.createdAt, owner: { id: profiles.id, username: profiles.username, full_name: profiles.fullName, profile_picture: profiles.profilePicture, location: profiles.location } }).from(books).leftJoin(profiles, eq(profiles.id, books.userId)).where(conditions.length ? and(...conditions) : undefined).orderBy(filters.sortBy === 'rating' ? desc(books.rating) : filters.sortBy === 'newest' ? desc(books.createdAt) : asc(books.title)).limit(limit).offset((page - 1) * limit)
+    return { books: rows.map(r => ({ ...r, is_available_for_lending: r.lending_status === 'available' })), total: rows.length }
+}
+
+// Haversine formula to calculate distance between two coordinates in km
 function calculateDistance(lat1: number, lon1: number, lat2: number, lon2: number): number {
     const R = 6371 // Earth's radius in km
     const dLat = toRad(lat2 - lat1)
     const dLon = toRad(lon2 - lon1)
-    const a = 
-        Math.sin(dLat/2) * Math.sin(dLat/2) +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * 
-        Math.sin(dLon/2) * Math.sin(dLon/2)
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a))
+    const a =
+        Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) *
+        Math.sin(dLon / 2) * Math.sin(dLon / 2)
+    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a))
     return R * c
 }
 
@@ -145,24 +165,42 @@ function toRad(deg: number): number {
 }
 
 // =====================================================
-// BOOK PAGE - Community Stats
+// BOOK COMMUNITY STATS
 // =====================================================
 
-export async function getBookCommunityStats(bookIdentifier: { id?: string, isbn?: string, title?: string }) {
-    const user = await getUser()
+async function getBookCommunityStatsLegacy(bookIdentifier: {
+    id?: string
+    isbn?: string
+    title?: string
+}) {
+    const emptyStats = {
+        totalOwners: 0,
+        totalRead: 0,
+        totalReading: 0,
+        totalWishlist: 0,
+        availableForLending: 0,
+        averageRating: null,
+        owners: [],
+        readers: []
+    }
+
+    if (bookIdentifier.id && !isValidUUID(bookIdentifier.id)) {
+        return emptyStats
+    }
+
     const supabase = await createClient()
 
-    // Find all copies of this book
     let query = supabase
         .from('books')
         .select(`
             id,
             user_id,
             reading_status,
-            rating,
+            ownership_status,
             is_available_for_lending,
             lending_status,
             lending_condition,
+            rating,
             owner:user_id (
                 id,
                 username,
@@ -170,8 +208,6 @@ export async function getBookCommunityStats(bookIdentifier: { id?: string, isbn?
                 profile_picture,
                 city,
                 country,
-                latitude,
-                longitude,
                 lending_reputation,
                 total_books_lent
             )
@@ -188,27 +224,22 @@ export async function getBookCommunityStats(bookIdentifier: { id?: string, isbn?
         if (book?.isbn) {
             query = query.eq('isbn', book.isbn)
         } else if (book?.title) {
-            query = query.ilike('title', book.title).ilike('author', book.author || '')
+            const cleanTitle = sanitizeFilterValue(book.title)
+            const cleanAuthor = sanitizeFilterValue(book.author || '')
+            query = query.ilike('title', `%${cleanTitle}%`).ilike('author', `%${cleanAuthor}%`)
         }
     } else if (bookIdentifier.isbn) {
-        query = query.eq('isbn', bookIdentifier.isbn)
+        const cleanIsbn = sanitizeFilterValue(bookIdentifier.isbn)
+        query = query.eq('isbn', cleanIsbn)
     } else if (bookIdentifier.title) {
-        query = query.ilike('title', `%${bookIdentifier.title}%`)
+        const cleanTitle = sanitizeFilterValue(bookIdentifier.title)
+        query = query.ilike('title', `%${cleanTitle}%`)
     }
 
     const { data: books } = await query
 
     if (!books || books.length === 0) {
-        return {
-            totalOwners: 0,
-            totalRead: 0,
-            totalReading: 0,
-            totalWishlist: 0,
-            availableForLending: 0,
-            averageRating: null,
-            owners: [],
-            readers: []
-        }
+        return emptyStats
     }
 
     const owners = books.map(b => ({
@@ -218,25 +249,41 @@ export async function getBookCommunityStats(bookIdentifier: { id?: string, isbn?
         isAvailable: b.is_available_for_lending && b.lending_status === 'available'
     }))
 
-    const uniqueOwners = Array.from(new Map(owners.map((o: any) => [o.id, o])).values())
+    const uniqueOwners = Array.from(new Map(owners.map((o: any) => [o?.id, o])).values()).filter(Boolean)
 
     return {
         totalOwners: uniqueOwners.length,
         totalRead: books.filter(b => b.reading_status === 'completed').length,
         totalReading: books.filter(b => b.reading_status === 'currently_reading').length,
-        totalWishlist: 0, // Would need to query wishlists
+        totalWishlist: 0,
         availableForLending: books.filter(b => b.is_available_for_lending && b.lending_status === 'available').length,
-        averageRating: books.filter(b => b.rating).reduce((acc, b) => acc + (b.rating || 0), 0) / books.filter(b => b.rating).length || null,
+        averageRating: books.filter(b => b.rating).reduce((acc, b) => acc + (b.rating || 0), 0) / (books.filter(b => b.rating).length || 1) || null,
         owners: uniqueOwners.filter((o: any) => o.isAvailable),
         readers: uniqueOwners.filter((o: any) => !o.isAvailable)
     }
+}
+
+export async function getBookCommunityStats(bookIdentifier: { id?: string; isbn?: string; title?: string }) {
+    const empty = { totalOwners: 0, totalRead: 0, totalReading: 0, totalWishlist: 0, availableForLending: 0, averageRating: null, owners: [], readers: [] }
+    let target: any = null
+    if (bookIdentifier.id) { if (!isValidUUID(bookIdentifier.id)) return empty; [target] = await db.select().from(books).where(eq(books.id, bookIdentifier.id)).limit(1) }
+    const conditions: any[] = []
+    if (target?.isbn || bookIdentifier.isbn) conditions.push(eq(books.isbn, target?.isbn || bookIdentifier.isbn!))
+    else if (target?.title || bookIdentifier.title) conditions.push(ilike(books.title, `%${sanitizeFilterValue(target?.title || bookIdentifier.title!)}%`))
+    if (!conditions.length) return empty
+    const rows = await db.select({ id: books.id, userId: books.userId, readingStatus: books.readingStatus, ownershipStatus: books.ownershipStatus, lendingStatus: books.lendingStatus, rating: books.rating, title: books.title, author: books.author, coverImage: books.coverImage, username: profiles.username, fullName: profiles.fullName, profilePicture: profiles.profilePicture }).from(books).leftJoin(profiles, eq(profiles.id, books.userId)).where(and(...conditions))
+    if (!rows.length) return empty
+    const owners = rows.map(r => ({ id: r.userId, username: r.username, full_name: r.fullName, profile_picture: r.profilePicture, bookId: r.id, title: r.title, author: r.author, cover_image: r.coverImage, isAvailable: r.lendingStatus === 'available' }))
+    const unique = Array.from(new Map(owners.map(o => [o.id, o])).values())
+    const rated = rows.filter(r => r.rating != null)
+    return { totalOwners: unique.length, totalRead: rows.filter(r => r.readingStatus === 'completed').length, totalReading: rows.filter(r => r.readingStatus === 'currently_reading').length, totalWishlist: rows.filter(r => r.ownershipStatus === 'wishlist').length, availableForLending: rows.filter(r => r.lendingStatus === 'available').length, averageRating: rated.length ? rated.reduce((n, r) => n + (r.rating || 0), 0) / rated.length : null, owners: unique.filter(o => o.isAvailable), readers: unique.filter(o => !o.isAvailable) }
 }
 
 // =====================================================
 // BOOK REVIEWS (Community)
 // =====================================================
 
-export async function writeBookReview(data: {
+async function writeBookReviewLegacy(data: {
     bookId: string
     rating: number
     reviewText?: string
@@ -245,6 +292,8 @@ export async function writeBookReview(data: {
 }) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(data.bookId)) throw new Error("Invalid book ID")
 
     const supabase = await createClient()
 
@@ -274,7 +323,9 @@ export async function writeBookReview(data: {
     return { success: true }
 }
 
-export async function getBookReviews(bookId: string, page = 1) {
+async function getBookReviewsLegacy(bookId: string, page = 1) {
+    if (!isValidUUID(bookId)) return { reviews: [], total: 0 }
+
     const supabase = await createClient()
     const limit = 10
     const offset = (page - 1) * limit
@@ -292,9 +343,23 @@ export async function getBookReviews(bookId: string, page = 1) {
     return { reviews: data || [], total: count || 0 }
 }
 
+export async function writeBookReview(data: { bookId: string; rating: number; reviewText?: string; containsSpoilers?: boolean; tags?: string[] }) {
+    const user = await getUser(); if (!user) throw new Error('Unauthorized'); if (!isValidUUID(data.bookId)) throw new Error('Invalid book ID')
+    await db.insert(bookReviews).values({ bookId: data.bookId, userId: user.id, rating: data.rating, reviewText: data.reviewText, containsSpoilers: data.containsSpoilers || false }).onConflictDoUpdate({ target: [bookReviews.bookId, bookReviews.userId], set: { rating: data.rating, reviewText: data.reviewText, containsSpoilers: data.containsSpoilers || false, updatedAt: new Date() } })
+    revalidatePath('/dashboard/books'); return { success: true }
+}
+
+export async function getBookReviews(bookId: string, page = 1) {
+    if (!isValidUUID(bookId)) return { reviews: [], total: 0 }
+    const limit = 10; const rows = await db.select({ id: bookReviews.id, book_id: bookReviews.bookId, user_id: bookReviews.userId, rating: bookReviews.rating, review_text: bookReviews.reviewText, contains_spoilers: bookReviews.containsSpoilers, created_at: bookReviews.createdAt, username: profiles.username, full_name: profiles.fullName, profile_picture: profiles.profilePicture }).from(bookReviews).leftJoin(profiles, eq(profiles.id, bookReviews.userId)).where(eq(bookReviews.bookId, bookId)).orderBy(desc(bookReviews.createdAt)).limit(limit).offset((page - 1) * limit)
+    return { reviews: rows.map(r => ({ ...r, user: { id: r.user_id, username: r.username, full_name: r.full_name, profile_picture: r.profile_picture } })), total: rows.length }
+}
+
 export async function voteReview(reviewId: string, isHelpful: boolean) {
     const user = await getUser()
     if (!user) throw new Error("Unauthorized")
+
+    if (!isValidUUID(reviewId)) throw new Error("Invalid review ID")
 
     const supabase = await createClient()
 
@@ -330,7 +395,7 @@ export async function voteReview(reviewId: string, isHelpful: boolean) {
 // TRENDING & RECOMMENDATIONS
 // =====================================================
 
-export async function getTrendingBooks(limit = 10) {
+async function getTrendingBooksLegacy(limit = 10) {
     const supabase = await createClient()
 
     // Get books with most activity in last 30 days
@@ -371,7 +436,7 @@ export async function getTrendingBooks(limit = 10) {
     return books || []
 }
 
-export async function getRecommendedBooks(limit = 10) {
+async function getRecommendedBooksLegacy(limit = 10) {
     const user = await getUser()
     if (!user) return []
 
@@ -417,11 +482,25 @@ export async function getRecommendedBooks(limit = 10) {
     return recommendations || []
 }
 
+export async function getTrendingBooks(limit = 10) {
+    const rows = await db.select({ id: books.id, title: books.title, author: books.author, cover_image: books.coverImage, rating: books.rating, genre: books.genre }).from(books).orderBy(desc(books.updatedAt)).limit(limit)
+    return rows
+}
+
+export async function getRecommendedBooks(limit = 10) {
+    const user = await getUser(); if (!user) return []
+    const liked = await db.select({ genre: books.genre }).from(books).where(and(eq(books.userId, user.id), eq(books.readingStatus, 'completed'), gte(books.rating, 4))).limit(20)
+    const genres = liked.map(x => x.genre).filter(Boolean) as string[]
+    const conditions: any[] = [ne(books.userId, user.id), gte(books.rating, 4)]
+    if (genres.length) conditions.push(or(...genres.map(g => ilike(books.genre, `%${g}%`))))
+    return db.select({ id: books.id, title: books.title, author: books.author, cover_image: books.coverImage, rating: books.rating, genre: books.genre, user_id: books.userId }).from(books).where(and(...conditions)).orderBy(desc(books.rating)).limit(limit)
+}
+
 // =====================================================
 // NEARBY BOOKS
 // =====================================================
 
-export async function getNearbyBooks(maxDistance = 25, limit = 20) {
+async function getNearbyBooksLegacy(maxDistance = 25, limit = 20) {
     const user = await getUser()
     if (!user) return []
 
@@ -487,4 +566,12 @@ export async function getNearbyBooks(maxDistance = 25, limit = 20) {
         .slice(0, limit)
 
     return nearbyBooks
+}
+
+export async function getNearbyBooks(maxDistance = 25, limit = 20) {
+    const user = await getUser(); if (!user) return []
+    const [me] = await db.select({ latitude: profiles.latitude, longitude: profiles.longitude }).from(profiles).where(eq(profiles.id, user.id)).limit(1)
+    if (me?.latitude == null || me?.longitude == null) return []
+    const rows = await db.select({ id: books.id, title: books.title, author: books.author, cover_image: books.coverImage, genre: books.genre, lending_status: books.lendingStatus, owner_id: profiles.id, username: profiles.username, full_name: profiles.fullName, profile_picture: profiles.profilePicture, latitude: profiles.latitude, longitude: profiles.longitude }).from(books).innerJoin(profiles, eq(profiles.id, books.userId)).where(and(ne(books.userId, user.id), eq(books.lendingStatus, 'available')))
+    return rows.map(r => { if (r.latitude == null || r.longitude == null) return null; const distance = calculateDistance(Number(me.latitude), Number(me.longitude), Number(r.latitude), Number(r.longitude)); return distance <= maxDistance ? { id: r.id, title: r.title, author: r.author, cover_image: r.cover_image, genre: r.genre, lending_status: r.lending_status, owner: { id: r.owner_id, username: r.username, full_name: r.full_name, profile_picture: r.profile_picture }, distance: Math.round(distance * 10) / 10 } : null }).filter((x): x is NonNullable<typeof x> => x !== null).sort((a, b) => a.distance - b.distance).slice(0, limit)
 }

@@ -19,7 +19,10 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
-import { createClient, getUser } from "@/lib/supabase/server"
+import { getUser } from "@/lib/supabase/server"
+import { db } from "@/lib/db"
+import { books as neonBooks, collectionBooks, collections } from "@/lib/db/schema"
+import { and, eq } from "drizzle-orm"
 import { RemoveBookButton } from "@/components/collections/remove-book-button"
 import { DeleteCollectionAction } from "@/components/collections/delete-collection-action"
 
@@ -34,28 +37,9 @@ export default async function CollectionDetailPage({ params }: CollectionDetailP
     const user = await getUser()
     if (!user) return notFound()
 
-    const supabase = await createClient()
-
-    // Fetch collection
-    const { data: collection, error: collectionError } = await supabase
-        .from('collections')
-        .select('*')
-        .eq('id', id)
-        .eq('user_id', user.id)
-        .single()
-
-    if (collectionError || !collection) return notFound()
-
-    // Fetch books in this collection
-    const { data: collectionBooks } = await supabase
-        .from('collection_books')
-        .select(`
-            book_id,
-            books (*)
-        `)
-        .eq('collection_id', id)
-
-    const books = collectionBooks?.map((cb: any) => cb.books).filter(Boolean) || []
+    const [collection] = await db.select().from(collections).where(and(eq(collections.id, id), eq(collections.userId, user.id))).limit(1)
+    if (!collection) return notFound()
+    const books = await db.select({ id: neonBooks.id, title: neonBooks.title, author: neonBooks.author, format: neonBooks.format, purchase_date: neonBooks.createdAt, ownership_status: neonBooks.ownershipStatus, reading_status: neonBooks.readingStatus }).from(collectionBooks).innerJoin(neonBooks, eq(neonBooks.id, collectionBooks.bookId)).where(eq(collectionBooks.collectionId, id))
 
     return (
         <div className="flex flex-col gap-6">
@@ -69,7 +53,7 @@ export default async function CollectionDetailPage({ params }: CollectionDetailP
                 <div className="flex-1">
                     <div className="flex items-center gap-2">
                         <h1 className="text-3xl font-bold tracking-tight">{collection.name}</h1>
-                        {collection.is_public && <Badge variant="secondary">Public</Badge>}
+                        {collection.isPublic && <Badge variant="secondary">Public</Badge>}
                     </div>
 
                     <p className="text-muted-foreground">

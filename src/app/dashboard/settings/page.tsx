@@ -1,4 +1,4 @@
-import { createClient, getUser } from "@/lib/supabase/server"
+import { createClient, getUser, getUserWithProfile } from "@/lib/supabase/server"
 import { ProfileForm } from "@/components/settings/profile-form"
 import { PrivacySettings } from "@/components/settings/privacy-settings"
 import { ReadingPreferences } from "@/components/settings/reading-preferences"
@@ -7,18 +7,28 @@ import { SettingsTabs } from "@/components/settings/settings-tabs"
 import { Separator } from "@/components/ui/separator"
 
 export default async function SettingsPage() {
-    const user = await getUser()
-    if (!user) return null
+    const userWithProfile = await getUserWithProfile()
+    if (!userWithProfile) return null
 
-    const supabase = await createClient()
-
-    const { data: profile } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', user.id)
-        .single()
-
-    if (!profile) return <div>User not found</div>
+    const profile = userWithProfile.profile || {
+        full_name: userWithProfile.user_metadata?.name || "Reader",
+        profile_picture: userWithProfile.user_metadata?.avatar_url || "",
+        bio: "",
+        location: "",
+        favorite_genre: "",
+        profile_visibility: "public",
+        show_reading_activity: true,
+        show_lending_history: true,
+        show_collections: true,
+        allow_messages_from: "everyone",
+        yearly_goal: 12,
+        favorite_authors: [],
+        reading_interests: [],
+        email_notifications: true,
+        push_notifications: false,
+        reading_reminders: true,
+        social_notifications: true,
+    }
 
     // Profile form values
     const profileDefaults = {

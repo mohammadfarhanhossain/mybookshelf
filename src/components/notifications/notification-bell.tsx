@@ -25,6 +25,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { getNotifications, markAsRead, markAllAsRead } from "@/app/actions/notifications"
+import { useRealtimeTable } from "@/hooks/use-realtime-table"
 import { acceptFriendRequest, declineFriendRequest } from "@/app/actions/connections"
 import { respondToBookAddRequest } from "@/app/actions/book"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -36,9 +37,9 @@ interface Notification {
     id: string
     message: string
     is_read: boolean
-    link?: string
-    created_at: string
-    createdAt?: string
+    link?: string | null
+    created_at: string | Date
+    createdAt?: string | Date
     notification_category?: string
     related_user_id?: string
     related_post_id?: string
@@ -49,7 +50,7 @@ interface Notification {
         username: string
         full_name: string | null
         profile_picture: string | null
-    }
+    } | null
 }
 
 function getNotificationIcon(category?: string) {
@@ -89,11 +90,17 @@ export function NotificationBell() {
     }
 
     useEffect(() => {
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- fetch-on-mount flips loading synchronously by design
         fetchNotifications()
-        // Poll every minute
-        const interval = setInterval(fetchNotifications, 60000)
-        return () => clearInterval(interval)
     }, [])
+
+    useRealtimeTable({
+        table: 'notifications',
+        event: '*',
+        onChange: () => {
+            fetchNotifications()
+        }
+    })
 
     const unreadCount = notifications.filter(n => !n.is_read).length
 
