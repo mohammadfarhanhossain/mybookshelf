@@ -6,16 +6,22 @@ import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
 
 type Suggestion = {
+    id?: string
     title?: string
     book_name?: string
     author?: string
     author_name?: string
     isbn?: string
     publisher?: string
+    publisher_name?: string
+    price?: number
+    store?: string
+    url?: string
     image?: string
     image_url?: string
     cover_image?: string
     genre?: string
+    subject?: string
 }
 
 export function BoipokaBookPicker({ onSelect }: { onSelect: (book: Suggestion) => void }) {
@@ -68,11 +74,23 @@ export function BoipokaBookPicker({ onSelect }: { onSelect: (book: Suggestion) =
                 <div className="space-y-2">
                     {items.map((item, index) => {
                         const title = item.title || item.book_name || "Untitled book"
-                        const image = item.image || item.image_url || item.cover_image
+                        const image =
+                            item.image ||
+                            item.image_url ||
+                            item.cover_image ||
+                            (item.id ? `/api/boipoka?action=cover&id=${item.id}` : undefined)
+                        const meta = [
+                            item.author || item.author_name,
+                            item.publisher || item.publisher_name,
+                            item.price ? `৳${item.price}` : null,
+                            item.store,
+                        ]
+                            .filter(Boolean)
+                            .join(" • ")
                         return (
                             <button key={`${title}-${index}`} type="button" onClick={() => { onSelect(item); setQuery(title); setItems([]) }} className="flex w-full items-center gap-3 rounded-md border bg-background p-2 text-left hover:bg-accent">
                                 {image ? <img src={image} alt="" className="h-12 w-9 rounded object-cover" /> : <div className="flex h-12 w-9 items-center justify-center rounded bg-muted text-xs">📖</div>}
-                                <span className="min-w-0"><span className="block truncate text-sm font-medium">{title}</span><span className="block truncate text-xs text-muted-foreground">{item.author || item.author_name || "Unknown author"}</span></span>
+                                <span className="min-w-0"><span className="block truncate text-sm font-medium">{title}</span><span className="block truncate text-xs text-muted-foreground">{meta || "Unknown author"}</span></span>
                             </button>
                         )
                     })}

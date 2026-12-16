@@ -343,5 +343,5 @@ export const challengeParticipants = pgTable('challenge_participants', {
 // recommendations in /api/boipoka — no external Boipoka server needed.
 // Refreshed by re-running the import (table is truncated first).
 export const catalogBooks = pgTable('catalog_books', {
-    id: uuid('id').defaultRandom().primaryKey(), title: text('title').notNull(), author: text('author'), publisher: text('publisher'), subject: text('subject'), price: integer('price'), imageUrl: text('image_url'), createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    id: uuid('id').defaultRandom().primaryKey(), title: text('title').notNull(), author: text('author'), publisher: text('publisher'), subject: text('subject'), price: integer('price'), imageUrl: text('image_url'), store: text('store'), url: text('url'), createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index('idx_catalog_books_title').on(table.title), index('idx_catalog_books_author').on(table.author)])

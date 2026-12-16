@@ -27,6 +27,11 @@ const nextConfig = {
                 protocol: 'https',
                 hostname: 'rokbucket.rokomari.io',
             },
+            {
+                // Bookstore CDN images resolved on demand (catalogue covers)
+                protocol: 'https',
+                hostname: '**',
+            },
         ],
     },
 };

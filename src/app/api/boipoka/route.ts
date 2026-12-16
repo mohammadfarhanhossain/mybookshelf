@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server"
-import { asc, ilike, or } from "drizzle-orm"
+import { asc, eq, ilike, or } from "drizzle-orm"
 import { db, catalogBooks } from "@/lib/db"
 
 /**
@@ -7,9 +7,13 @@ import { db, catalogBooks } from "@/lib/db"
  *
  * Formerly a proxy to the external BoiPoka AI server; now the master
  * catalogue lives in the `catalog_books` table (snapshot imported from
- * the BoiPoka master CSV via scripts/import-catalog.ts), so search,
+ * the BoiPoka catalogue DB via scripts/import-catalog.ts), so search,
  * compare, recommendations and chat work without a second server.
  * Response shapes are unchanged from the proxied BoiPoka endpoints.
+ * Covers: most catalogue rows have no image_url (the source catalogue
+ * only carries ~200 resolved covers), so `action=cover&id=...` resolves
+ * the store product page's og:image on demand, caches it on the row,
+ * and redirects to the image (SVG placeholder when unresolved).
  */
 
 function escapeLike(value: string): string {
@@ -26,6 +30,7 @@ type CatalogRow = typeof catalogBooks.$inferSelect
 
 function toSuggestion(row: CatalogRow) {
     return {
+        id: row.id,
         title: row.title,
         book_name: row.title,
         author: row.author ?? undefined,
@@ -35,6 +40,8 @@ function toSuggestion(row: CatalogRow) {
         subject: row.subject ?? undefined,
         genre: row.subject ?? undefined,
         price: row.price ?? undefined,
+        store: row.store ?? undefined,
+        url: row.url ?? undefined,
         image: row.imageUrl ?? undefined,
         image_url: row.imageUrl ?? undefined,
     }
@@ -56,6 +63,57 @@ async function searchCatalog(term: string, limit: number): Promise<CatalogRow[]>
         .limit(limit)
 }
 
+const COVER_PLACEHOLDER_SVG =
+    `<svg xmlns="http://www.w3.org/2000/svg" width="192" height="256" viewBox="0 0 192 256">` +
+    `<rect width="192" height="256" fill="#1f2937"/>` +
+    `<text x="50%" y="54%" font-size="64" text-anchor="middle">📖</text></svg>`
+
+function placeholderResponse(): NextResponse {
+    return new NextResponse(COVER_PLACEHOLDER_SVG, {
+        status: 200,
+        headers: { "Content-Type": "image/svg+xml; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+    })
+}
+
+function extractOgImage(html: string): string | null {
+    const patterns = [
+        /<meta[^>]+property=["']og:image["'][^>]*content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]*property=["']og:image["']/i,
+        /<meta[^>]+name=["']twitter:image["'][^>]*content=["']([^"']+)["']/i,
+        /<meta[^>]+content=["']([^"']+)["'][^>]*name=["']twitter:image["']/i,
+    ]
+    for (const pattern of patterns) {
+        const match = html.match(pattern)
+        if (match?.[1]) return match[1].replace(/&amp;/g, "&")
+    }
+    return null
+}
+
+async function resolveCover(row: CatalogRow): Promise<NextResponse> {
+    if (row.imageUrl) {
+        return NextResponse.redirect(row.imageUrl, 302)
+    }
+    if (row.url && row.url.startsWith("https://")) {
+        try {
+            const res = await fetch(row.url, {
+                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36" },
+                signal: AbortSignal.timeout(8000),
+            })
+            if (res.ok) {
+                const html = await res.text()
+                const imageUrl = extractOgImage(html)
+                if (imageUrl) {
+                    await db.update(catalogBooks).set({ imageUrl }).where(eq(catalogBooks.id, row.id))
+                    return NextResponse.redirect(imageUrl, 302)
+                }
+            }
+        } catch {
+            // Fall through to placeholder; the next request may succeed.
+        }
+    }
+    return placeholderResponse()
+}
+
 export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url)
     const action = searchParams.get("action") || "recommend"
@@ -64,6 +122,13 @@ export async function GET(request: NextRequest) {
     const topic = searchParams.get("topic") || ""
 
     try {
+        if (action === "cover") {
+            const id = searchParams.get("id") || ""
+            const [row] = await db.select().from(catalogBooks).where(eq(catalogBooks.id, id)).limit(1)
+            if (!row) return placeholderResponse()
+            return await resolveCover(row)
+        }
+
         if (action === "suggest") {
             const limit = clampLimit(searchParams.get("limit"), 8)
             const term = q.trim()
@@ -105,13 +170,16 @@ export async function GET(request: NextRequest) {
             ? await searchCatalog(term, limit)
             : await db.select().from(catalogBooks).orderBy(asc(catalogBooks.title)).limit(limit)
         const recommendations = rows.map((row) => ({
+            id: row.id,
             title: row.title,
             author: row.author ?? undefined,
             subject: row.subject ?? undefined,
             genre: row.subject ?? undefined,
             price: row.price ?? undefined,
             publisher: row.publisher ?? undefined,
-            store: row.publisher ?? undefined,
+            store: row.store ?? undefined,
+            image: row.imageUrl ?? undefined,
+            image_url: row.imageUrl ?? undefined,
             reason: `${row.subject || "বাংলা বই"}${row.price != null ? ` • ৳${row.price}` : ""}`,
         }))
         return NextResponse.json({ recommendations })
