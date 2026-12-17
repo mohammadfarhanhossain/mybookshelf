@@ -12,7 +12,8 @@ import {
     Star, 
     Users, 
     Trophy,
-    Library
+    Library,
+    MessageSquare
 } from "lucide-react"
 
 interface UserActivityTabProps {
@@ -45,7 +46,8 @@ const ACTIVITY_ICONS: Record<string, typeof BookOpen> = {
     review_written: Star,
     friend_added: Users,
     badge_earned: Trophy,
-    collection_created: Library
+    collection_created: Library,
+    post: MessageSquare
 }
 
 const ACTIVITY_MESSAGES: Record<string, (activity: Activity) => string> = {
@@ -55,7 +57,8 @@ const ACTIVITY_MESSAGES: Record<string, (activity: Activity) => string> = {
     review_written: (a) => `wrote a review for "${a.book?.title}"`,
     friend_added: (a) => `became friends with ${a.related_user?.full_name || a.related_user?.username}`,
     badge_earned: (a) => `earned a new badge`,
-    collection_created: () => `created a new collection`
+    collection_created: () => `created a new collection`,
+    post: (a) => a.metadata?.content ? `shared a post: "${String(a.metadata.content).slice(0, 140)}"` : `shared a post`
 }
 
 export function UserActivityTab({ userId }: UserActivityTabProps) {
