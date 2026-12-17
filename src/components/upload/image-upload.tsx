@@ -199,7 +199,7 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
 
     if (displayImage) {
         return (
-            <div className="relative flex items-center justify-center w-full h-48 border rounded-md overflow-hidden bg-muted/30">
+            <div className="relative flex h-48 w-full max-w-[200px] items-center justify-center overflow-hidden rounded-md border bg-muted/30">
                 <Image
                     src={displayImage}
                     alt="Uploaded image"
@@ -226,31 +226,33 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
     }
 
     return (
-        <div className="flex gap-4 items-start">
-            <div
-                className="flex flex-col items-center justify-center w-full h-48 border border-dashed rounded-md bg-muted/10 hover:bg-muted/20 transition-colors cursor-pointer"
+        <div className="grid w-full grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+            <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleFileSelect}
+                className="hidden"
+            />
+            <button
+                type="button"
                 onClick={() => fileInputRef.current?.click()}
+                disabled={isUploading}
+                className="flex min-h-[132px] w-full flex-col items-center justify-center gap-1.5 rounded-md border border-dashed bg-muted/10 px-3 py-4 text-center transition-colors hover:bg-muted/20 disabled:cursor-not-allowed disabled:opacity-60"
             >
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept="image/*"
-                    onChange={handleFileSelect}
-                    className="hidden"
-                />
                 {isUploading ? (
                     <>
-                        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-                        <p className="text-sm text-muted-foreground mt-2">Uploading...</p>
+                        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
+                        <span className="text-sm text-muted-foreground">Uploading...</span>
                     </>
                 ) : (
                     <>
-                        <Upload className="h-8 w-8 text-muted-foreground" />
-                        <p className="text-sm font-medium mt-2">Choose File</p>
-                        <p className="text-xs text-muted-foreground mt-1">Image (4MB)</p>
+                        <Upload className="h-6 w-6 text-muted-foreground" />
+                        <span className="text-sm font-medium">Choose File</span>
+                        <span className="text-xs text-muted-foreground">Image (max 4MB)</span>
                     </>
                 )}
-            </div>
+            </button>
 
             <Dialog open={isCameraOpen} onOpenChange={(open) => {
                 setIsCameraOpen(open);
@@ -258,9 +260,14 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
                 else stopCamera();
             }}>
                 <DialogTrigger asChild>
-                    <Button variant="outline" className="h-48 flex flex-col gap-2 px-8" type="button">
-                        <Camera className="h-8 w-8 text-muted-foreground" />
-                        Capture
+                    <Button
+                        variant="outline"
+                        type="button"
+                        className="h-auto min-h-[132px] w-full flex-col gap-1.5 whitespace-normal px-3 py-4"
+                    >
+                        <Camera className="h-6 w-6 text-muted-foreground" />
+                        <span className="text-sm font-medium">Capture Photo</span>
+                        <span className="text-xs font-normal text-muted-foreground">Use camera</span>
                     </Button>
                 </DialogTrigger>
                 <DialogContent>

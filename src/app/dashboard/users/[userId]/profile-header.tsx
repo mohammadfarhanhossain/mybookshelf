@@ -6,7 +6,7 @@ import { useTransition } from "react"
 import { useRouter } from "next/navigation"
 import { sendFriendRequest, followUser, unfollowUser } from "@/app/actions/social"
 import { acceptFriendRequest } from "@/app/actions/connections"
-import { getOrCreateConversation } from "@/app/actions/messaging"
+import { ContactButtons } from "@/components/contact/contact-buttons"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import {
@@ -39,6 +39,8 @@ interface Profile {
     bio?: string
     profile_picture?: string
     cover_photo?: string
+    whatsapp_number?: string | null
+    facebook_url?: string | null
     city?: string
     country?: string
     lending_reputation?: number
@@ -125,17 +127,6 @@ export function ProfileHeader({
                 router.refresh()
             } catch (error: any) {
                 toast.error(error.message || "Failed to accept request")
-            }
-        })
-    }
-
-    const handleMessage = () => {
-        startTransition(async () => {
-            try {
-                const { conversationId } = await getOrCreateConversation(profile.id)
-                router.push(`/dashboard/messages/${conversationId}`)
-            } catch (error: any) {
-                toast.error(error.message)
             }
         })
     }
@@ -238,16 +229,14 @@ export function ProfileHeader({
                                         </Button>
                                     )}
 
-                                    <Button
-                                        variant="ghost"
-                                        size="icon"
-                                        onClick={handleMessage}
-                                        disabled={isPending}
-                                        className="rounded-full"
-                                    >
-                                        <MessageSquare className="h-4 w-4" />
-                                        <span className="sr-only">Message</span>
-                                    </Button>
+                                    <ContactButtons
+                                        userId={profile.id}
+                                        name={profile.full_name}
+                                        whatsappNumber={profile.whatsapp_number}
+                                        facebookUrl={profile.facebook_url}
+                                        size="sm"
+                                        showLabels={false}
+                                    />
 
                                     <DropdownMenu>
                                         <DropdownMenuTrigger asChild>

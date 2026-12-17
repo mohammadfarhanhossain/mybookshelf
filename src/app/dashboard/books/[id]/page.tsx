@@ -1,9 +1,11 @@
 import { notFound } from "next/navigation"
 import { getUser } from "@/lib/supabase/server"
 import { BookPageClient } from "@/components/books/book-page-client"
+import { PublicBookView } from "@/components/books/public-book-view"
 import { db } from "@/lib/db"
-import { books, readingThoughts, bookReviews } from "@/lib/db/schema"
-import { and, asc, eq } from "drizzle-orm"
+import { books, borrowRequests, profiles, readingThoughts, bookReviews } from "@/lib/db/schema"
+import { and, asc, eq, or } from "drizzle-orm"
+import { isValidUUID } from "@/lib/utils"
 
 interface BookPageProps {
     params: { id: string }
@@ -16,11 +18,73 @@ export default async function BookPage({ params, searchParams }: BookPageProps) 
 
     // Await the params and searchParams objects before accessing properties
     const { id } = await params
+    if (!isValidUUID(id)) notFound()
     const { journey: journeyId, tab: defaultTab } = await searchParams
 
-    // Fetch book with related data
-    const [bookRow] = await db.select().from(books).where(and(eq(books.id, id), eq(books.userId, user.id))).limit(1)
+    const [bookRow] = await db.select().from(books).where(eq(books.id, id)).limit(1)
     if (!bookRow) notFound()
+
+    // Another reader's book: read-only public view with borrow + contact actions.
+    if (bookRow.userId !== user.id) {
+        const [owner] = await db
+            .select({
+                id: profiles.id,
+                username: profiles.username,
+                fullName: profiles.fullName,
+                profilePicture: profiles.profilePicture,
+                bio: profiles.bio,
+                location: profiles.location,
+                whatsappNumber: profiles.whatsappNumber,
+                facebookUrl: profiles.facebookUrl,
+            })
+            .from(profiles)
+            .where(eq(profiles.id, bookRow.userId))
+            .limit(1)
+        if (!owner) notFound()
+
+        const [existingRequest] = await db
+            .select({ id: borrowRequests.id, status: borrowRequests.status })
+            .from(borrowRequests)
+            .where(
+                and(
+                    eq(borrowRequests.bookId, id),
+                    eq(borrowRequests.borrowerId, user.id),
+                    or(
+                        eq(borrowRequests.status, "pending"),
+                        eq(borrowRequests.status, "counter_offered"),
+                        eq(borrowRequests.status, "accepted"),
+                        eq(borrowRequests.status, "active"),
+                        eq(borrowRequests.status, "return_pending"),
+                    ),
+                ),
+            )
+            .limit(1)
+
+        return (
+            <PublicBookView
+                book={{
+                    id: bookRow.id,
+                    title: bookRow.title,
+                    author: bookRow.author,
+                    coverImage: bookRow.coverImage,
+                    publisher: bookRow.publisher,
+                    publicationYear: bookRow.publicationYear,
+                    pages: bookRow.pages,
+                    genre: bookRow.genre,
+                    language: bookRow.language,
+                    format: bookRow.format,
+                    condition: bookRow.condition,
+                    description: bookRow.description,
+                    ownershipStatus: bookRow.ownershipStatus,
+                    lendingStatus: bookRow.lendingStatus,
+                }}
+                owner={owner}
+                existingRequest={existingRequest ?? null}
+            />
+        )
+    }
+
+    // Fetch book with related data
     const book = {
         ...bookRow,
         user_id: bookRow.userId,

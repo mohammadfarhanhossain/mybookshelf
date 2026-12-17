@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/form"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
+import { isValidFacebookUrl, isValidWhatsAppNumber } from "@/lib/contact"
 
 const profileSchema = z.object({
     full_name: z.string().min(2, "Name must be at least 2 characters"),
@@ -26,6 +27,20 @@ const profileSchema = z.object({
     bio: z.string().max(300, "Bio must be less than 300 characters").optional(),
     location: z.string().max(100).optional(),
     favorite_genre: z.string().max(50).optional(),
+    whatsapp_number: z
+        .string()
+        .max(24, "WhatsApp number is too long")
+        .optional()
+        .refine((value) => isValidWhatsAppNumber(value), {
+            message: "Enter a valid WhatsApp number (e.g. 01712345678 or +8801712345678)",
+        }),
+    facebook_url: z
+        .string()
+        .max(200, "Facebook link is too long")
+        .optional()
+        .refine((value) => isValidFacebookUrl(value), {
+            message: "Enter a valid Facebook profile link (e.g. https://facebook.com/your.name)",
+        }),
 })
 
 interface ProfileFormProps {
@@ -35,6 +50,8 @@ interface ProfileFormProps {
         bio?: string
         location?: string
         favorite_genre?: string
+        whatsapp_number?: string
+        facebook_url?: string
     }
 }
 
@@ -48,6 +65,8 @@ export function ProfileForm({ defaultValues }: ProfileFormProps) {
             bio: defaultValues.bio || "",
             location: defaultValues.location || "",
             favorite_genre: defaultValues.favorite_genre || "",
+            whatsapp_number: defaultValues.whatsapp_number || "",
+            facebook_url: defaultValues.facebook_url || "",
         },
     })
 
@@ -72,7 +91,7 @@ export function ProfileForm({ defaultValues }: ProfileFormProps) {
                         <FormItem>
                             <FormLabel>Profile Picture</FormLabel>
                             <FormControl>
-                                <div className="max-w-[200px]">
+                                <div className="max-w-md">
                                     <ImageUpload
                                         value={field.value}
                                         onChange={field.onChange}
@@ -148,6 +167,62 @@ export function ProfileForm({ defaultValues }: ProfileFormProps) {
                         )}
                     />
                 </div>
+
+                <div className="space-y-4">
+                    <div>
+                        <h3 className="text-lg font-medium">Contact for Lending & Borrowing</h3>
+                        <p className="text-sm text-muted-foreground">
+                            Optional. When you set these, signed-in readers can reach you on WhatsApp or Facebook
+                            about a book you own or want to borrow. Leave them blank to only use in-app messages.
+                        </p>
+                    </div>
+                    <div className="grid gap-4 md:grid-cols-2">
+                        <FormField
+                            control={form.control}
+                            name="whatsapp_number"
+                            render={({ field }) => (
+                                <FormItem>
+                                    <FormLabel>WhatsApp Number</FormLabel>
+                                    <FormControl>
+                                        <Input
+                                            type="tel"
+                                            inputMode="tel"
+                                            placeholder="01712345678"
+                                            autoComplete="tel"
+                                            {...field}
+                                        />
+                                    </FormControl>
+                                    <FormDescription>
+                                        Shown as a WhatsApp chat button on your profile and on your books.
+                                    </FormDescription>
+                                    <FormMessage />
+                                </FormItem>
+                            )}
+                        />
+                        <FormField
+                            control={form.control}
+                            name="facebook_url"
+                            render={({ field }) => (
+                                <FormItem>
+                                    <FormLabel>Facebook Profile Link</FormLabel>
+                                    <FormControl>
+                                        <Input
+                                            type="url"
+                                            inputMode="url"
+                                            placeholder="https://facebook.com/your.profile"
+                                            {...field}
+                                        />
+                                    </FormControl>
+                                    <FormDescription>
+                                        Full link to your Facebook profile.
+                                    </FormDescription>
+                                    <FormMessage />
+                                </FormItem>
+                            )}
+                        />
+                    </div>
+                </div>
+
                 <Button type="submit" disabled={isPending}>
                     {isPending ? "Saving..." : "Update Profile"}
                 </Button>

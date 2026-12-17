@@ -156,7 +156,7 @@ export function BookForm({ initialData, bookId }: BookFormProps) {
                         <FormItem>
                             <FormLabel>Cover Image</FormLabel>
                             <FormControl>
-                                <div className="max-w-[200px]">
+                                <div className="max-w-md">
                                     <ImageUpload
                                         value={field.value}
                                         onChange={field.onChange}

@@ -495,6 +495,8 @@ export async function getUserProfile(userId: string) {
                 bio: neonProfile.bio,
                 location: neonProfile.location,
                 favorite_genre: neonProfile.favoriteGenre,
+                whatsapp_number: neonProfile.whatsappNumber,
+                facebook_url: neonProfile.facebookUrl,
                 yearly_goal: neonProfile.yearlyGoal,
                 current_year_count: neonProfile.currentYearCount,
                 profile_visibility: neonProfile.profileVisibility || 'public',

@@ -12,8 +12,9 @@ export async function getProfileBooks(userId: string, filter: ProfileBookFilter 
     if (!isValidUUID(userId)) return []
     try {
         const conditions: any[] = [eq(books.userId, userId)]
-        if (filter === "available") conditions.push(eq(books.lendingStatus, "available"))
-        else if (filter === "reading") conditions.push(eq(books.readingStatus, "currently_reading"))
+        if (filter === "available") {
+            conditions.push(eq(books.lendingStatus, "available"), eq(books.ownershipStatus, "owned"))
+        } else if (filter === "reading") conditions.push(eq(books.readingStatus, "currently_reading"))
         else if (filter === "completed") conditions.push(eq(books.readingStatus, "completed"))
 
         const rows = await db
@@ -25,6 +26,7 @@ export async function getProfileBooks(userId: string, filter: ProfileBookFilter 
                 rating: books.rating,
                 readingStatus: books.readingStatus,
                 lendingStatus: books.lendingStatus,
+                ownershipStatus: books.ownershipStatus,
                 condition: books.condition,
             })
             .from(books)
@@ -39,7 +41,7 @@ export async function getProfileBooks(userId: string, filter: ProfileBookFilter 
             cover_image: b.coverImage ?? undefined,
             rating: b.rating ?? undefined,
             reading_status: b.readingStatus,
-            is_available_for_lending: b.lendingStatus === "available",
+            is_available_for_lending: b.ownershipStatus === "owned" && b.lendingStatus === "available",
             lending_condition: b.condition ?? undefined,
         }))
     } catch (error) {
