@@ -5,8 +5,8 @@ import { isValidUUID, sanitizeFilterValue } from "@/lib/utils"
 import { revalidatePath } from "next/cache"
 import { createNotification, createNotificationsBulk } from "./notifications"
 import { db } from "@/lib/db"
-import { profiles, friendships, follows } from "@/lib/db/schema"
-import { and, eq, or } from "drizzle-orm"
+import { profiles, friendships, follows, books } from "@/lib/db/schema"
+import { and, count, desc, eq, ilike, ne, or } from "drizzle-orm"
 
 // =====================================================
 // FRIEND SYSTEM
@@ -416,42 +416,57 @@ export async function searchUsers(query: string, filters?: {
     maxDistance?: number
 }) {
     const user = await getUser()
-    const supabase = await createClient()
-
     const sanitizedQuery = sanitizeFilterValue(query)
     if (!sanitizedQuery) return []
+    const pattern = `%${sanitizedQuery}%`
 
-    let queryBuilder = supabase
-        .from('profiles')
-        .select('id, username, full_name, profile_picture, bio, city, country, latitude, longitude, reputation_score, total_books_lent, lending_reputation')
-        .eq('profile_visibility', 'public')
-        .or(`username.ilike.%${sanitizedQuery}%,full_name.ilike.%${sanitizedQuery}%`)
+    const conditions: any[] = [
+        eq(profiles.profileVisibility, "public"),
+        or(ilike(profiles.username, pattern), ilike(profiles.fullName, pattern)),
+    ]
+    if (user) conditions.push(ne(profiles.id, user.id))
+
+    const rows = await db
+        .select({
+            id: profiles.id,
+            username: profiles.username,
+            full_name: profiles.fullName,
+            profile_picture: profiles.profilePicture,
+            bio: profiles.bio,
+            location: profiles.location,
+        })
+        .from(profiles)
+        .where(and(...conditions))
         .limit(20)
 
-    if (user) {
-        queryBuilder = queryBuilder.neq('id', user.id)
-    }
-
-    const { data: users, error } = await queryBuilder
-
-    if (error) return []
-
-    // If filters.hasBook is set, filter users who own that book
-    if (filters?.hasBook && users) {
-        const sanitizedBook = sanitizeFilterValue(filters.hasBook)
-        if (sanitizedBook) {
-            const { data: bookOwners } = await supabase
-                .from('books')
-                .select('user_id')
-                .or(`title.ilike.%${sanitizedBook}%,isbn.eq.${sanitizedBook}`)
-                .eq('is_available_for_lending', true)
-
-            const ownerIds = new Set(bookOwners?.map(b => b.user_id) || [])
-            return users.filter(u => ownerIds.has(u.id))
+    if (filters?.hasBook) {
+        const bookQuery = sanitizeFilterValue(filters.hasBook)
+        if (bookQuery) {
+            const bookPattern = `%${bookQuery}%`
+            const owners = await db
+                .select({ userId: books.userId })
+                .from(books)
+                .where(
+                    and(
+                        eq(books.lendingStatus, "available"),
+                        or(ilike(books.title, bookPattern), ilike(books.isbn, bookPattern)),
+                    ),
+                )
+            const ownerIds = new Set(owners.map((b) => b.userId))
+            return rows.filter((u) => ownerIds.has(u.id))
         }
     }
 
-    return users || []
+    return rows.map((u) => ({
+        ...u,
+        city: null,
+        country: null,
+        latitude: null,
+        longitude: null,
+        reputation_score: null,
+        total_books_lent: 0,
+        lending_reputation: null,
+    }))
 }
 
 export async function getUserProfile(userId: string) {
@@ -560,51 +575,58 @@ export async function getUserProfile(userId: string) {
     let recentBooks: any[] = []
 
     try {
-        const supabase = await createClient()
-
         if (currentUser && !isOwnProfile) {
-            const { data: friendship } = await supabase
-                .from('friendships')
-                .select('id, status, requester_id')
-                .or(`and(requester_id.eq.${currentUser.id},addressee_id.eq.${userId}),and(requester_id.eq.${userId},addressee_id.eq.${currentUser.id})`)
-                .single()
+            const [friendship] = await db
+                .select({ id: friendships.id, status: friendships.status, requesterId: friendships.requesterId })
+                .from(friendships)
+                .where(
+                    or(
+                        and(eq(friendships.requesterId, currentUser.id), eq(friendships.addresseeId, userId)),
+                        and(eq(friendships.requesterId, userId), eq(friendships.addresseeId, currentUser.id)),
+                    ),
+                )
+                .limit(1)
 
             if (friendship) {
                 isFriend = friendship.status === 'accepted'
                 friendshipStatus = {
                     id: friendship.id,
                     status: friendship.status,
-                    isRequester: friendship.requester_id === currentUser.id
+                    isRequester: friendship.requesterId === currentUser.id
                 }
             }
 
-            const { data: follow } = await supabase
-                .from('follows')
-                .select('id')
-                .eq('follower_id', currentUser.id)
-                .eq('following_id', userId)
-                .single()
+            const [follow] = await db
+                .select({ id: follows.id })
+                .from(follows)
+                .where(and(eq(follows.followerId, currentUser.id), eq(follows.followingId, userId)))
+                .limit(1)
             isFollowing = !!follow
         }
 
-        const [
-            { count: fCount },
-            { count: folCount },
-            { data: bData },
-            { data: rData }
-        ] = await Promise.all([
-            supabase.from('follows').select('*', { count: 'exact', head: true }).eq('following_id', userId),
-            supabase.from('follows').select('*', { count: 'exact', head: true }).eq('follower_id', userId),
-            supabase.from('user_badges').select('badge:badge_id(*)').eq('user_id', userId),
-            supabase.from('books').select('id, title, author, cover_image, reading_status').eq('user_id', userId).order('updated_at', { ascending: false }).limit(6)
+        const [[fCount], [folCount], rData] = await Promise.all([
+            db.select({ value: count() }).from(follows).where(eq(follows.followingId, userId)),
+            db.select({ value: count() }).from(follows).where(eq(follows.followerId, userId)),
+            db
+                .select({
+                    id: books.id,
+                    title: books.title,
+                    author: books.author,
+                    cover_image: books.coverImage,
+                    reading_status: books.readingStatus,
+                })
+                .from(books)
+                .where(eq(books.userId, userId))
+                .orderBy(desc(books.updatedAt))
+                .limit(6),
         ])
 
-        followersCount = fCount || 0
-        followingCount = folCount || 0
-        badges = bData?.map((b: any) => b.badge) || []
-        recentBooks = rData || []
-    } catch {
-        // Fallback for offline or fresh databases
+        followersCount = Number(fCount?.value || 0)
+        followingCount = Number(folCount?.value || 0)
+        badges = []
+        recentBooks = rData
+    } catch (e) {
+        console.error("Failed to load profile relationship stats:", e)
     }
 
     if (!isOwnProfile && profile.profile_visibility === 'friends' && !isFriend) {
@@ -733,52 +755,55 @@ export async function searchUsersForMention(query: string) {
 
     const sanitizedQuery = sanitizeFilterValue(query)
     if (!sanitizedQuery || sanitizedQuery.length < 1) return []
-
-    const supabase = await createClient()
+    const pattern = `%${sanitizedQuery}%`
 
     // Get user's friends and following for priority matching
-    const { data: connections } = await supabase
-        .from('friendships')
-        .select('requester_id, addressee_id')
-        .eq('status', 'accepted')
-        .or(`requester_id.eq.${user.id},addressee_id.eq.${user.id}`)
+    const friendRows = await db
+        .select({ requesterId: friendships.requesterId, addresseeId: friendships.addresseeId })
+        .from(friendships)
+        .where(
+            and(
+                eq(friendships.status, "accepted"),
+                or(eq(friendships.requesterId, user.id), eq(friendships.addresseeId, user.id)),
+            ),
+        )
+    const followingRows = await db
+        .select({ followingId: follows.followingId })
+        .from(follows)
+        .where(eq(follows.followerId, user.id))
 
-    const { data: following } = await supabase
-        .from('follows')
-        .select('following_id')
-        .eq('follower_id', user.id)
-
-    // Collect connected user IDs
     const connectedIds = new Set<string>()
-    connections?.forEach(c => {
-        if (c.requester_id === user.id) connectedIds.add(c.addressee_id)
-        else connectedIds.add(c.requester_id)
-    })
-    following?.forEach(f => connectedIds.add(f.following_id))
+    for (const c of friendRows) {
+        connectedIds.add(c.requesterId === user.id ? c.addresseeId : c.requesterId)
+    }
+    for (const f of followingRows) connectedIds.add(f.followingId)
 
-    // Search profiles matching the query
-    const { data: profiles, error } = await supabase
-        .from('profiles')
-        .select('id, username, full_name, profile_picture')
-        .neq('id', user.id)
-        .or(`username.ilike.%${sanitizedQuery}%,full_name.ilike.%${sanitizedQuery}%`)
+    const rows = await db
+        .select({
+            id: profiles.id,
+            username: profiles.username,
+            full_name: profiles.fullName,
+            profile_picture: profiles.profilePicture,
+        })
+        .from(profiles)
+        .where(
+            and(
+                ne(profiles.id, user.id),
+                or(ilike(profiles.username, pattern), ilike(profiles.fullName, pattern)),
+            ),
+        )
         .limit(10)
 
-    if (error) {
-        console.error("Search users error:", error)
-        return []
-    }
-
     // Sort: connected users first, then alphabetically
-    const sorted = (profiles || []).sort((a, b) => {
-        const aConnected = connectedIds.has(a.id)
-        const bConnected = connectedIds.has(b.id)
-        if (aConnected && !bConnected) return -1
-        if (!aConnected && bConnected) return 1
-        return (a.full_name || a.username).localeCompare(b.full_name || b.username)
-    })
-
-    return sorted.slice(0, 8)
+    return rows
+        .sort((a, b) => {
+            const aConnected = connectedIds.has(a.id)
+            const bConnected = connectedIds.has(b.id)
+            if (aConnected && !bConnected) return -1
+            if (!aConnected && bConnected) return 1
+            return (a.full_name || a.username).localeCompare(b.full_name || b.username)
+        })
+        .slice(0, 8)
 }
 
 export async function processMentions(

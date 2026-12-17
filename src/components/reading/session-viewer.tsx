@@ -1,8 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { ReadingJourney, getJourneyStats } from "@/app/actions/journeys"
-import { createClient } from "@/lib/supabase/client"
+import { ReadingJourney, getJourneyStats, getJourneyThoughts, getJourneySessions } from "@/app/actions/journeys"
 import { format } from "date-fns"
 import {
     BookOpen,
@@ -186,32 +185,27 @@ export function SessionViewer({ journey, book, onUpdate }: SessionViewerProps) {
                 setStats(journeyStats)
             }
 
-            const supabase = createClient()
+            const sessionsData = await getJourneySessions(journey.id)
+            const allThoughts = await getJourneyThoughts(journey.id)
 
-            const { data: sessionsData } = await supabase
-                .from('reading_sessions')
-                .select('*')
-                .eq('journey_id', journey.id)
-                .order('session_date', { ascending: false })
+            // Detailed thoughts (excluding quick notes)
+            const thoughtsData = allThoughts.filter(
+                (t: any) => !t.note_type || t.note_type === "detailed_thought",
+            )
 
-            // Fetch detailed thoughts (excluding quick notes)
-            const { data: thoughtsData } = await supabase
-                .from('reading_thoughts')
-                .select('*')
-                .eq('journey_id', journey.id)
-                .or('note_type.is.null,note_type.eq.detailed_thought')
-                .order('created_at', { ascending: false })
+            // Quick notes separately
+            const quickNotesData = allThoughts
+                .filter((t: any) => t.note_type === "quick_note")
+                .map((t: any) => ({
+                    id: t.id,
+                    content: t.content,
+                    page_number: t.page_number,
+                    is_starred: t.is_starred,
+                    created_at: t.created_at,
+                }))
 
-            // Fetch quick notes separately
-            const { data: quickNotesData } = await supabase
-                .from('reading_thoughts')
-                .select('id, content, page_number, is_starred, created_at')
-                .eq('journey_id', journey.id)
-                .eq('note_type', 'quick_note')
-                .order('created_at', { ascending: false })
-
-            setSessions(sessionsData || [])
-            setThoughts(thoughtsData || [])
+            setSessions((sessionsData || []) as unknown as ReadingSessionEntry[])
+            setThoughts((thoughtsData || []) as unknown as ReadingThought[])
             setQuickNotes(quickNotesData || [])
         } catch (error) {
             console.error("Error loading journey data:", error)
@@ -326,7 +320,7 @@ export function SessionViewer({ journey, book, onUpdate }: SessionViewerProps) {
                                 <div className="flex flex-wrap gap-2 mt-6">
                                     <Button onClick={() => setShowLogSessionDialog(true)}>
                                         <Plus className="h-4 w-4 mr-2" />
-                                        Log Today's Reading
+                                        Log Today&apos;s Reading
                                     </Button>
                                     <Button variant="secondary" onClick={() => setShowCompleteDialog(true)}>
                                         <CheckCircle className="h-4 w-4 mr-2" />
@@ -375,7 +369,7 @@ export function SessionViewer({ journey, book, onUpdate }: SessionViewerProps) {
                                             className="mb-4"
                                         >
                                             <Plus className="h-4 w-4 mr-2" />
-                                            Log Today's Reading
+                                            Log Today&apos;s Reading
                                         </Button>
                                     )}
 

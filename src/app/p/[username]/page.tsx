@@ -1,6 +1,8 @@
 import { Metadata } from "next"
 import { notFound } from "next/navigation"
-import { createClient } from "@/lib/supabase/server"
+import { db } from "@/lib/db"
+import { profiles, books as booksTable } from "@/lib/db/schema"
+import { eq, sql } from "drizzle-orm"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -18,21 +20,30 @@ interface PublicProfileProps {
 
 export async function generateMetadata({ params }: PublicProfileProps): Promise<Metadata> {
     const { username } = await params
-    const supabase = await createClient()
+    const [profileRow] = await db
+        .select({
+            username: profiles.username,
+            fullName: profiles.fullName,
+            bio: profiles.bio,
+            profilePicture: profiles.profilePicture,
+        })
+        .from(profiles)
+        .where(eq(profiles.username, username))
+        .limit(1)
 
-    const { data: profile } = await supabase
-        .from("profiles")
-        .select("username, full_name, bio, profile_picture")
-        .eq("username", username)
-        .maybeSingle()
-
-    if (!profile) {
+    if (!profileRow) {
         return {
             title: "Reader Not Found | MyBookshelf",
             description: "The requested bookshelf could not be found.",
         }
     }
 
+    const profile = {
+        username: profileRow.username,
+        full_name: profileRow.fullName,
+        bio: profileRow.bio,
+        profile_picture: profileRow.profilePicture,
+    }
     const displayName = profile.full_name || profile.username
     const title = `${displayName}'s Bookshelf | MyBookshelf`
     const description = profile.bio || `Explore ${displayName}'s reading journey, favorite books, and bookshelf on MyBookshelf.`
@@ -58,37 +69,70 @@ export async function generateMetadata({ params }: PublicProfileProps): Promise<
 
 export default async function PublicProfilePage({ params }: PublicProfileProps) {
     const { username } = await params
-    const supabase = await createClient()
 
     // 1. Fetch public profile
-    const { data: profile } = await supabase
-        .from("profiles")
-        .select(`
-            id, username, full_name, profile_picture, bio, location,
-            favorite_genre, yearly_goal, current_year_count, profile_visibility
-        `)
-        .eq("username", username)
-        .maybeSingle()
+    const [profileRow] = await db
+        .select({
+            id: profiles.id,
+            username: profiles.username,
+            fullName: profiles.fullName,
+            profilePicture: profiles.profilePicture,
+            bio: profiles.bio,
+            location: profiles.location,
+            favoriteGenre: profiles.favoriteGenre,
+            yearlyGoal: profiles.yearlyGoal,
+            currentYearCount: profiles.currentYearCount,
+            profileVisibility: profiles.profileVisibility,
+        })
+        .from(profiles)
+        .where(eq(profiles.username, username))
+        .limit(1)
 
-    if (!profile || profile.profile_visibility === "private") {
+    if (!profileRow || profileRow.profileVisibility === "private") {
         notFound()
     }
 
+    const profile = {
+        id: profileRow.id,
+        username: profileRow.username,
+        full_name: profileRow.fullName,
+        profile_picture: profileRow.profilePicture,
+        bio: profileRow.bio,
+        location: profileRow.location,
+        favorite_genre: profileRow.favoriteGenre,
+        yearly_goal: profileRow.yearlyGoal,
+        current_year_count: profileRow.currentYearCount,
+        profile_visibility: profileRow.profileVisibility,
+    }
+
     // 2. Fetch public books
-    const { data: books } = await supabase
-        .from("books")
-        .select(`
-            id, title, author, rating, genre, cover_image,
-            reading_status, publication_year, review, pages
-        `)
-        .eq("user_id", profile.id)
-        .order("rating", { ascending: false, nullsFirst: false })
+    const bookRows = await db
+        .select({
+            id: booksTable.id,
+            title: booksTable.title,
+            author: booksTable.author,
+            rating: booksTable.rating,
+            genre: booksTable.genre,
+            coverImage: booksTable.coverImage,
+            readingStatus: booksTable.readingStatus,
+            publicationYear: booksTable.publicationYear,
+            review: booksTable.review,
+            pages: booksTable.pages,
+        })
+        .from(booksTable)
+        .where(eq(booksTable.userId, profile.id))
+        .orderBy(sql`${booksTable.rating} desc nulls last`)
         .limit(100)
 
-    const allBooks = books || []
+    const allBooks = bookRows.map((b) => ({
+        ...b,
+        cover_image: b.coverImage,
+        reading_status: b.readingStatus,
+        publication_year: b.publicationYear,
+    }))
     const currentlyReading = allBooks.filter(b => b.reading_status === "currently_reading")
-    const readBooks = allBooks.filter(b => b.reading_status === "read")
-    const wantToRead = allBooks.filter(b => b.reading_status === "want_to_read")
+    const readBooks = allBooks.filter(b => b.reading_status === "completed" || b.reading_status === "read")
+    const wantToRead = allBooks.filter(b => b.reading_status === "to_read" || b.reading_status === "want_to_read")
 
     const displayName = profile.full_name || profile.username
     const initials = displayName

@@ -2,8 +2,7 @@
 
 import { useEffect, useState } from "react"
 import { useRouter } from "next/navigation"
-import { ReadingJourney, getAllJourneys } from "@/app/actions/journeys"
-import { createClient } from "@/lib/supabase/client"
+import { ReadingJourney, getAllJourneys, getJourneyMaxPages } from "@/app/actions/journeys"
 import { JourneyTimelineCard } from "./journey-timeline-card"
 import { NewJourneyCard } from "./new-journey-card"
 import { JourneyCardMenu } from "./journey-card-menu"
@@ -57,26 +56,8 @@ export function JourneyTimeline({
             const data = await getAllJourneys(bookId, userId)
 
             // Calculate progress for each journey with a single batch query (P1-2)
-            const supabase = createClient()
             const journeyIds = (data || []).map(j => j.id)
-            const maxPages: Record<string, number> = {}
-
-            if (journeyIds.length > 0) {
-                const { data: sessions } = await supabase
-                    .from('reading_sessions')
-                    .select('journey_id, end_page')
-                    .in('journey_id', journeyIds)
-
-                if (sessions) {
-                    for (const s of sessions) {
-                        const jId = (s as any).journey_id
-                        const endP = (s as any).end_page || 0
-                        if (jId && endP > (maxPages[jId] || 0)) {
-                            maxPages[jId] = endP
-                        }
-                    }
-                }
-            }
+            const maxPages = journeyIds.length > 0 ? await getJourneyMaxPages(journeyIds) : {}
 
             const journeysWithProgress = (data || []).map((journey) => {
                 const currentPage = maxPages[journey.id] || 0

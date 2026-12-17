@@ -3,7 +3,7 @@
 import { useEffect, useState, useTransition } from "react"
 import Link from "next/link"
 import Image from "next/image"
-import { createClient } from "@/lib/supabase/client"
+import { getProfileBooks, type ProfileBookFilter } from "@/app/actions/profile"
 import { Card, CardContent } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -29,33 +29,24 @@ interface Book {
 export function UserBooksTab({ userId, isOwnProfile }: UserBooksTabProps) {
     const [books, setBooks] = useState<Book[]>([])
     const [loading, setLoading] = useState(true)
-    const [filter, setFilter] = useState<'all' | 'available' | 'reading' | 'completed'>('all')
+    const [filter, setFilter] = useState<ProfileBookFilter>('all')
 
     useEffect(() => {
+        let cancelled = false
         async function fetchBooks() {
             setLoading(true)
-            const supabase = createClient()
-
-            let query = supabase
-                .from('books')
-                .select('id, title, author, cover_image, rating, reading_status, is_available_for_lending, lending_condition')
-                .eq('user_id', userId)
-                .order('created_at', { ascending: false })
-
-            if (filter === 'available') {
-                query = query.eq('is_available_for_lending', true)
-            } else if (filter === 'reading') {
-                query = query.eq('reading_status', 'currently_reading')
-            } else if (filter === 'completed') {
-                query = query.eq('reading_status', 'completed')
+            try {
+                const data = await getProfileBooks(userId, filter)
+                if (!cancelled) setBooks(data)
+            } catch {
+                if (!cancelled) setBooks([])
+            } finally {
+                if (!cancelled) setLoading(false)
             }
-
-            const { data } = await query.limit(20)
-            setBooks(data || [])
-            setLoading(false)
         }
 
         fetchBooks()
+        return () => { cancelled = true }
     }, [userId, filter])
 
     return (

@@ -90,6 +90,7 @@ export const books = pgTable('books', {
     description: text('description'),
     format: varchar('format', { length: 32 }).default('paperback'),
     condition: varchar('condition', { length: 32 }).default('good'),
+    language: text('language'),
     ownershipStatus: varchar('ownership_status', { length: 32 }).default('owned').notNull(),
     readingStatus: varchar('reading_status', { length: 32 }).default('want_to_read').notNull(),
     currentPage: integer('current_page').default(0),
@@ -100,11 +101,43 @@ export const books = pgTable('books', {
     review: text('review'),
     coverImage: text('cover_image'),
     tags: text('tags').array(),
+    isFavorite: boolean('is_favorite').default(false).notNull(),
+    purchaseDate: timestamp('purchase_date', { withTimezone: true }),
+    purchasePrice: numeric('purchase_price'),
+    purchaseLocation: text('purchase_location'),
+    purchaseCurrency: varchar('purchase_currency', { length: 8 }),
+    purchaseLink: text('purchase_link'),
+    borrowedOwnerName: text('borrowed_owner_name'),
+    borrowedOwnerUserId: uuid('borrowed_owner_user_id'),
+    borrowedBorrowDate: timestamp('borrowed_borrow_date', { withTimezone: true }),
+    borrowedDueDate: timestamp('borrowed_due_date', { withTimezone: true }),
+    borrowedReturnDate: timestamp('borrowed_return_date', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
     index('idx_books_user_id').on(table.userId),
     index('idx_books_status').on(table.readingStatus),
+])
+
+// Book add requests: a reader borrowed a book from another user whose shelf
+// does not contain it yet, so the owner is asked to add it.
+export const bookAddRequests = pgTable('book_add_requests', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    requesterId: uuid('requester_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id').notNull().references(() => profiles.id, { onDelete: 'cascade' }),
+    bookTitle: text('book_title').notNull(),
+    bookAuthor: text('book_author'),
+    bookIsbn: text('book_isbn'),
+    bookCoverImage: text('book_cover_image'),
+    bookPublisher: text('book_publisher'),
+    bookFormat: varchar('book_format', { length: 32 }),
+    requesterBookId: uuid('requester_book_id').references(() => books.id, { onDelete: 'set null' }),
+    ownerBookId: uuid('owner_book_id').references(() => books.id, { onDelete: 'set null' }),
+    status: varchar('status', { length: 24 }).default('pending').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+    index('idx_book_add_requests_owner').on(table.ownerId, table.status),
 ])
 
 // 3. Reading Journeys Table
@@ -345,3 +378,15 @@ export const challengeParticipants = pgTable('challenge_participants', {
 export const catalogBooks = pgTable('catalog_books', {
     id: uuid('id').defaultRandom().primaryKey(), title: text('title').notNull(), author: text('author'), publisher: text('publisher'), subject: text('subject'), price: integer('price'), imageUrl: text('image_url'), store: text('store'), url: text('url'), createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [index('idx_catalog_books_title').on(table.title), index('idx_catalog_books_author').on(table.author)])
+
+// Self-hosted image uploads (covers, avatars) stored in Neon so no external
+// storage account or token is required. Images are compressed client-side
+// before upload and served through /api/images/[id].
+export const uploadedImages = pgTable('uploaded_images', {
+    id: uuid('id').defaultRandom().primaryKey(),
+    userId: uuid('user_id'),
+    mimeType: varchar('mime_type', { length: 64 }).notNull(),
+    sizeBytes: integer('size_bytes').default(0).notNull(),
+    data: text('data').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+})

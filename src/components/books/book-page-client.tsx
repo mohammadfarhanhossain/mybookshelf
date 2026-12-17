@@ -14,8 +14,8 @@ import { SessionViewer } from "@/components/reading/session-viewer"
 import { BookReviewSection } from "@/components/books/book-review-section"
 import { QuickNotesCardWithJourney } from "@/components/books/quick-notes-card-journey"
 import { ReadingProgressCardWithJourney } from "@/components/books/reading-progress-card-journey"
-import { ReadingJourney, getJourneyStats } from "@/app/actions/journeys"
-import { createClient } from "@/lib/supabase/client"
+import { ReadingJourney, getJourneyStats, getJourneyThoughts } from "@/app/actions/journeys"
+import { isValid } from "date-fns"
 import { TabLoader, ReadingProgressSkeleton, QuickNotesSkeleton, SessionViewerSkeleton } from "@/components/ui/loaders"
 
 interface BookPageClientProps {
@@ -49,37 +49,33 @@ export function BookPageClient({
 
     // Load journey data when journey changes
     useEffect(() => {
-        if (selectedJourney) {
+        let cancelled = false
+        async function loadJourneyData() {
+            if (!selectedJourney) {
+                setJourneyThoughts([])
+                setJourneyPagesRead(0)
+                return
+            }
             setIsJourneyLoading(true)
-            Promise.all([
-                loadJourneyThoughts(selectedJourney.id),
-                loadJourneyStats(selectedJourney.id)
-            ]).finally(() => {
-                setIsJourneyLoading(false)
-            })
-        } else {
-            setJourneyThoughts([])
-            setJourneyPagesRead(0)
+            try {
+                const [thoughtsData, stats] = await Promise.all([
+                    getJourneyThoughts(selectedJourney.id),
+                    getJourneyStats(selectedJourney.id),
+                ])
+                if (cancelled) return
+                setJourneyThoughts(thoughtsData || [])
+                if (stats) {
+                    setJourneyPagesRead(stats.totalPagesRead)
+                }
+            } finally {
+                if (!cancelled) setIsJourneyLoading(false)
+            }
+        }
+        loadJourneyData()
+        return () => {
+            cancelled = true
         }
     }, [selectedJourney?.id, refreshKey])
-
-    async function loadJourneyStats(journeyId: string) {
-        const stats = await getJourneyStats(journeyId)
-        if (stats) {
-            setJourneyPagesRead(stats.totalPagesRead)
-        }
-    }
-
-    async function loadJourneyThoughts(journeyId: string) {
-        const supabase = createClient()
-        const { data } = await supabase
-            .from('reading_thoughts')
-            .select('*')
-            .eq('journey_id', journeyId)
-            .order('created_at', { ascending: false })
-        
-        setJourneyThoughts(data || [])
-    }
 
     // Update URL when journey is selected
     const handleJourneySelect = useCallback((journey: ReadingJourney | null) => {
@@ -235,7 +231,7 @@ export function BookPageClient({
                                         </div>
                                         <div className="flex justify-between">
                                             <span>Added</span>
-                                            <span>{format(new Date(book.created_at), "PPP")}</span>
+                                            <span>{book.created_at && isValid(new Date(book.created_at)) ? format(new Date(book.created_at), "PPP") : "-"}</span>
                                         </div>
                                         <div className="flex justify-between">
                                             <span>Database ID</span>

@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import Image from "next/image"
-import { createClient } from "@/lib/supabase/client"
+import { getProfileReviews } from "@/app/actions/profile"
 import { Card, CardContent } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import { formatDistanceToNow } from "@/lib/utils"
@@ -32,29 +32,21 @@ export function UserReviewsTab({ userId }: UserReviewsTabProps) {
     const [loading, setLoading] = useState(true)
 
     useEffect(() => {
+        let cancelled = false
         async function fetchReviews() {
             setLoading(true)
-            const supabase = createClient()
-
-            const { data } = await supabase
-                .from('book_reviews')
-                .select(`
-                    id,
-                    rating,
-                    review_text,
-                    created_at,
-                    helpful_count,
-                    book:book_id (id, title, author, cover_image)
-                `)
-                .eq('user_id', userId)
-                .order('created_at', { ascending: false })
-                .limit(20)
-
-            setReviews((data as Review[]) || [])
-            setLoading(false)
+            try {
+                const data = await getProfileReviews(userId)
+                if (!cancelled) setReviews(data as Review[])
+            } catch {
+                if (!cancelled) setReviews([])
+            } finally {
+                if (!cancelled) setLoading(false)
+            }
         }
 
         fetchReviews()
+        return () => { cancelled = true }
     }, [userId])
 
     if (loading) {

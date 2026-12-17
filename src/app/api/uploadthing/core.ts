@@ -1,5 +1,5 @@
 import { createUploadthing, type FileRouter } from "uploadthing/next";
-import { createClient } from "@/lib/supabase/server";
+import { getUser } from "@/lib/supabase/server";
 import { UploadThingError } from "uploadthing/server";
 
 const f = createUploadthing();
@@ -9,10 +9,9 @@ export const ourFileRouter = {
     // Define as many FileRoutes as you like, each with a unique routeSlug
     imageUploader: f({ image: { maxFileSize: "4MB", maxFileCount: 1 } })
         // Set permissions and file types for this FileRoute
-        .middleware(async ({ req }) => {
+        .middleware(async () => {
             // This code runs on your server before upload
-            const supabase = await createClient();
-            const { data: { user } } = await supabase.auth.getUser();
+            const user = await getUser();
 
             // If you throw, the user will not be able to upload
             if (!user) throw new UploadThingError("Unauthorized");
@@ -21,12 +20,13 @@ export const ourFileRouter = {
             return { userId: user.id };
         })
         .onUploadComplete(async ({ metadata, file }) => {
-            // This code RUNS ON YOUR SERVER after upload
+            // This code RUNS on your SERVER after upload
             console.log("Upload complete for userId:", metadata.userId);
-            console.log("file url", file.url);
+            const url = (file as any).ufsUrl ?? (file as any).url;
+            console.log("file url", url);
 
             // !!! Whatever is returned here is sent to the clientside `onClientUploadComplete` callback
-            return { uploadedBy: metadata.userId, url: file.url };
+            return { uploadedBy: metadata.userId, url };
         }),
 } satisfies FileRouter;
 

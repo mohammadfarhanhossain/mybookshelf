@@ -3,8 +3,8 @@
 import { createClient, getUser } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
 import { db } from "@/lib/db"
-import { books, readingJourneys, readingThoughts } from "@/lib/db/schema"
-import { and, desc, eq } from "drizzle-orm"
+import { books, readingJourneys, readingThoughts, readingSessions } from "@/lib/db/schema"
+import { and, desc, eq, inArray } from "drizzle-orm"
 
 // Types
 export type VisibilityLevel = 'public' | 'connections' | 'private'
@@ -458,39 +458,33 @@ export async function hideJourneyFromOwner(
         const user = await getUser()
         if (!user) throw new Error("Not authenticated")
 
-        const supabase = await createClient()
-
-        // Verify user is the book owner
-        const { data: journey } = await supabase
-            .from("reading_journeys")
-            .select("book_id, user_id")
-            .eq("id", journeyId)
-            .single()
+        const [journey] = await db
+            .select({ bookId: readingJourneys.bookId, userId: readingJourneys.userId })
+            .from(readingJourneys)
+            .where(eq(readingJourneys.id, journeyId))
+            .limit(1)
 
         if (!journey) throw new Error("Journey not found")
 
-        const { data: book } = await supabase
-            .from("books")
-            .select("user_id")
-            .eq("id", journey.book_id)
-            .eq("user_id", user.id)
-            .single()
+        const [book] = await db
+            .select({ userId: books.userId })
+            .from(books)
+            .where(and(eq(books.id, journey.bookId), eq(books.userId, user.id)))
+            .limit(1)
 
         if (!book) throw new Error("Only the book owner can hide journeys")
 
         // Don't allow hiding own journey this way
-        if (journey.user_id === user.id) {
+        if (journey.userId === user.id) {
             return { success: false, error: "Use delete or update visibility to manage your own journeys" }
         }
 
-        const { error } = await supabase
-            .from("reading_journeys")
-            .update({ is_hidden_by_owner: hide })
-            .eq("id", journeyId)
+        await db
+            .update(readingJourneys)
+            .set({ isHiddenByOwner: hide, updatedAt: new Date() })
+            .where(eq(readingJourneys.id, journeyId))
 
-        if (error) throw new Error(error.message)
-
-        revalidatePath(`/dashboard/books/${journey.book_id}`)
+        revalidatePath(`/dashboard/books/${journey.bookId}`)
         revalidatePath("/dashboard")
 
         return { success: true }
@@ -600,39 +594,26 @@ export async function abandonJourney(journeyId: string, reason?: string): Promis
 // Get journey statistics
 export async function getJourneyStats(journeyId: string) {
     try {
-        const supabase = await createClient()
+        const sessions = await db
+            .select()
+            .from(readingSessions)
+            .where(eq(readingSessions.journeyId, journeyId))
 
-        const { data: sessions } = await supabase
-            .from("reading_sessions")
-            .select("*")
-            .eq("journey_id", journeyId)
+        const thoughts = await db
+            .select({ id: readingThoughts.id })
+            .from(readingThoughts)
+            .where(eq(readingThoughts.journeyId, journeyId))
 
-        const { data: thoughts } = await supabase
-            .from("reading_thoughts")
-            .select("id")
-            .eq("journey_id", journeyId)
-
-        if (!sessions || sessions.length === 0) {
-            return {
-                totalSessions: 0,
-                totalPagesRead: 0,
-                totalTimeSpent: 0,
-                totalThoughts: thoughts?.length || 0,
-                averagePagesPerSession: 0,
-                averageTimePerSession: 0,
-            }
-        }
-
-        const totalPagesRead = sessions.reduce((sum, s) => sum + (s.pages_read || 0), 0)
-        const totalTimeSpent = sessions.reduce((sum, s) => sum + (s.duration_minutes || 0), 0)
-        const sessionsWithTime = sessions.filter((s) => s.duration_minutes)
+        const totalPagesRead = sessions.reduce((sum, s) => sum + (s.pagesRead || 0), 0)
+        const totalTimeSpent = sessions.reduce((sum, s) => sum + (s.durationMinutes || 0), 0)
+        const sessionsWithTime = sessions.filter((s) => s.durationMinutes)
 
         return {
             totalSessions: sessions.length,
             totalPagesRead,
             totalTimeSpent,
-            totalThoughts: thoughts?.length || 0,
-            averagePagesPerSession: Math.round(totalPagesRead / sessions.length),
+            totalThoughts: thoughts.length,
+            averagePagesPerSession: sessions.length ? Math.round(totalPagesRead / sessions.length) : 0,
             averageTimePerSession: sessionsWithTime.length
                 ? Math.round(totalTimeSpent / sessionsWithTime.length)
                 : 0,
@@ -641,6 +622,101 @@ export async function getJourneyStats(journeyId: string) {
         console.error("Error getting journey stats:", error)
         return null
     }
+}
+
+const thoughtShape = (t: any) => ({
+    id: t.id,
+    book_id: t.bookId,
+    user_id: t.userId,
+    journey_id: t.journeyId,
+    page_number: t.pageNumber,
+    thought: t.thought,
+    content: t.thought,
+    note_type: t.noteType,
+    is_starred: t.isStarred,
+    is_spoiler: t.isSpoiler,
+    created_at: t.createdAt,
+})
+
+const journeySessionShape = (s: any) => ({
+    id: s.id,
+    book_id: s.bookId,
+    user_id: s.userId,
+    journey_id: s.journeyId,
+    start_page: s.startPage,
+    end_page: s.endPage,
+    pages_read: s.pagesRead,
+    duration_minutes: s.durationMinutes,
+    notes: s.notes,
+    session_date: s.sessionDate,
+    created_at: s.createdAt,
+})
+
+// Thoughts attached to one journey (quick notes + detailed thoughts)
+export async function getJourneyThoughts(journeyId: string) {
+    try {
+        const user = await getUser()
+        if (!user) return []
+        const [journey] = await db
+            .select({ userId: readingJourneys.userId, visibility: readingJourneys.visibility })
+            .from(readingJourneys)
+            .where(eq(readingJourneys.id, journeyId))
+            .limit(1)
+        if (!journey) return []
+        if (journey.userId !== user.id && journey.visibility === "private") return []
+
+        const rows = await db
+            .select()
+            .from(readingThoughts)
+            .where(eq(readingThoughts.journeyId, journeyId))
+            .orderBy(desc(readingThoughts.createdAt))
+        return rows.map(thoughtShape)
+    } catch (error) {
+        console.error("Error getting journey thoughts:", error)
+        return []
+    }
+}
+
+// Reading sessions attached to one journey
+export async function getJourneySessions(journeyId: string) {
+    try {
+        const user = await getUser()
+        if (!user) return []
+        const [journey] = await db
+            .select({ userId: readingJourneys.userId, visibility: readingJourneys.visibility })
+            .from(readingJourneys)
+            .where(eq(readingJourneys.id, journeyId))
+            .limit(1)
+        if (!journey) return []
+        if (journey.userId !== user.id && journey.visibility === "private") return []
+
+        const rows = await db
+            .select()
+            .from(readingSessions)
+            .where(eq(readingSessions.journeyId, journeyId))
+            .orderBy(desc(readingSessions.sessionDate))
+        return rows.map(journeySessionShape)
+    } catch (error) {
+        console.error("Error getting journey sessions:", error)
+        return []
+    }
+}
+
+// Highest end page reached per journey, used for timeline progress bars
+export async function getJourneyMaxPages(journeyIds: string[]): Promise<Record<string, number>> {
+    const ids = journeyIds.filter(Boolean)
+    if (ids.length === 0) return {}
+    const rows = await db
+        .select({ journeyId: readingSessions.journeyId, endPage: readingSessions.endPage })
+        .from(readingSessions)
+        .where(inArray(readingSessions.journeyId, ids))
+    const maxPages: Record<string, number> = {}
+    for (const r of rows) {
+        if (r.journeyId && (r.endPage || 0) > (maxPages[r.journeyId] || 0)) {
+            maxPages[r.journeyId] = r.endPage || 0
+        }
+    }
+    return maxPages
 }
 
 // Update journey session name

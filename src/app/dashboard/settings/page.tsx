@@ -1,4 +1,4 @@
-import { createClient, getUser, getUserWithProfile } from "@/lib/supabase/server"
+import { getUser, getUserWithProfile } from "@/lib/supabase/server"
 import { ProfileForm } from "@/components/settings/profile-form"
 import { PrivacySettings } from "@/components/settings/privacy-settings"
 import { ReadingPreferences } from "@/components/settings/reading-preferences"

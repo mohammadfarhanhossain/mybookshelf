@@ -3,13 +3,13 @@
 import { useEffect, useState } from "react"
 import Link from "next/link"
 import Image from "next/image"
-import { createClient } from "@/lib/supabase/client"
+import { getProfileConnections } from "@/app/actions/profile"
 import { Card, CardContent } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { UserCheck, Users, UserPlus } from "lucide-react"
-import { getMutualFriends, getPendingRequests, acceptFriendRequest, declineFriendRequest } from "@/app/actions/connections"
+import { acceptFriendRequest, declineFriendRequest } from "@/app/actions/connections"
 import { toast } from "sonner"
 
 interface UserConnectionsTabProps {
@@ -18,10 +18,10 @@ interface UserConnectionsTabProps {
 
 interface UserConnection {
     id: string
-    username?: string
-    full_name?: string
-    profile_picture?: string
-    city?: string
+    username?: string | null
+    full_name?: string | null
+    profile_picture?: string | null
+    city?: string | null
 }
 
 export function UserConnectionsTab({ userId }: UserConnectionsTabProps) {
@@ -36,77 +36,34 @@ export function UserConnectionsTab({ userId }: UserConnectionsTabProps) {
     const [isOwnProfile, setIsOwnProfile] = useState(false)
     const [loading, setLoading] = useState(true)
 
-    // Check if it's own profile safely
     useEffect(() => {
-        createClient().auth.getUser().then(({ data }) => {
-            setIsOwnProfile(data.user?.id === userId)
-        })
-    }, [userId])
-
-    useEffect(() => {
+        let cancelled = false
         async function fetchConnections() {
             setLoading(true)
-            const supabase = createClient()
-
-            // Fetch friends (accepted friendships)
-            const { data: friendships } = await supabase
-                .from('friendships')
-                .select(`
-                    requester_id,
-                    addressee_id,
-                    requester:requester_id (id, username, full_name, profile_picture, city),
-                    addressee:addressee_id (id, username, full_name, profile_picture, city)
-                `)
-                .eq('status', 'accepted')
-                .or(`requester_id.eq.${userId},addressee_id.eq.${userId}`)
-
-            const friendsList = (friendships as any[])?.map(f => {
-                const friend = f.requester?.id === userId
-                    ? f.addressee
-                    : f.requester
-                return friend as UserConnection
-            }).filter(Boolean) || []
-
-            setFriends(friendsList)
-
-            // Fetch followers
-            const { data: followersData } = await supabase
-                .from('follows')
-                .select(`
-                    follower:follower_id (id, username, full_name, profile_picture, city)
-                `)
-                .eq('following_id', userId)
-
-            setFollowers((followersData as any[])?.map(f => f.follower as UserConnection) || [])
-
-            // Fetch following
-            const { data: followingData } = await supabase
-                .from('follows')
-                .select(`
-                    following:following_id (id, username, full_name, profile_picture, city)
-                `)
-                .eq('follower_id', userId)
-
-            setFollowing((followingData as any[])?.map(f => f.following as UserConnection) || [])
-
-            // Fetch extra data based on whose profile it is
-            // We need to know who the current user is first to determine if we should fetch requests or mutuals
-            const { data: { user } } = await supabase.auth.getUser()
-
-            if (user?.id === userId) {
-                // My profile -> fetch pending requests
-                const requests = await getPendingRequests()
-                setPendingRequests(requests)
-            } else if (user) {
-                // Other profile -> fetch mutual friends
-                const mutualFriends = await getMutualFriends(userId)
-                setMutuals(mutualFriends as UserConnection[])
+            try {
+                const data = await getProfileConnections(userId)
+                if (cancelled) return
+                setFriends(data.friends)
+                setFollowers(data.followers)
+                setFollowing(data.following)
+                setMutuals(data.mutuals)
+                setPendingRequests(data.pendingRequests.filter((r) => r.requester))
+                setIsOwnProfile(data.isOwnProfile)
+            } catch {
+                if (!cancelled) {
+                    setFriends([])
+                    setFollowers([])
+                    setFollowing([])
+                    setMutuals([])
+                    setPendingRequests([])
+                }
+            } finally {
+                if (!cancelled) setLoading(false)
             }
-
-            setLoading(false)
         }
 
         fetchConnections()
+        return () => { cancelled = true }
     }, [userId])
 
     const handleAccept = async (requestId: string) => {

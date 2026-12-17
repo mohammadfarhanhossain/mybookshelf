@@ -12,7 +12,58 @@ import {
     DialogTrigger,
 } from "@/components/ui/dialog";
 import { toast } from "sonner";
-import { createClient } from "@/lib/supabase/client";
+
+const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
+const MAX_DIMENSION = 1200;
+
+// Resize + re-encode large images client-side so uploads stay small and well
+// under serverless request body limits.
+async function prepareImage(file: File): Promise<File> {
+    if (file.type === "image/gif") return file;
+
+    try {
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, MAX_DIMENSION / Math.max(bitmap.width, bitmap.height));
+        const width = Math.max(1, Math.round(bitmap.width * scale));
+        const height = Math.max(1, Math.round(bitmap.height * scale));
+        const canvas = document.createElement("canvas");
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+            bitmap.close();
+            return file;
+        }
+        // White backdrop so transparent PNGs don't turn black in WebP/JPEG.
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(bitmap, 0, 0, width, height);
+        bitmap.close();
+
+        const blob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob(resolve, "image/webp", 0.85)
+        );
+        if (!blob || blob.size >= file.size) return file;
+        return new File([blob], "image.webp", { type: "image/webp" });
+    } catch {
+        return file;
+    }
+}
+
+async function uploadImage(file: File): Promise<string> {
+    const prepared = await prepareImage(file);
+    if (prepared.size > MAX_UPLOAD_BYTES) {
+        throw new Error("Image is too large even after compression");
+    }
+    const body = new FormData();
+    body.append("file", prepared);
+    const response = await fetch("/api/upload/image", { method: "POST", body });
+    const payload = await response.json().catch(() => null);
+    if (!response.ok || !payload?.url) {
+        throw new Error(payload?.error || "Upload failed");
+    }
+    return payload.url as string;
+}
 
 interface ImageUploadProps {
     value?: string;
@@ -27,13 +78,6 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
     const canvasRef = useRef<HTMLCanvasElement>(null);
     const streamRef = useRef<MediaStream | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
-
-    // Clear preview when value changes externally
-    useEffect(() => {
-        if (!value) {
-            setPreview(null);
-        }
-    }, [value]);
 
     const handleFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const file = e.target.files?.[0];
@@ -55,41 +99,12 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
         const objectUrl = URL.createObjectURL(file);
         setPreview(objectUrl);
 
-        // Upload to Supabase Storage
+        // Upload to Neon-backed image store
         setIsUploading(true);
         try {
-            const supabase = createClient();
-
-            // Get current user
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
-                toast.error("You must be logged in to upload");
-                setPreview(null);
-                return;
-            }
-
-            // Generate unique filename
-            const fileExt = file.name.split('.').pop();
-            const fileName = `${user.id}/${Date.now()}.${fileExt}`;
-
-            // Upload file
-            const { data, error } = await supabase.storage
-                .from('book-covers')
-                .upload(fileName, file, {
-                    cacheControl: '3600',
-                    upsert: false
-                });
-
-            if (error) {
-                throw error;
-            }
-
-            // Get public URL
-            const { data: urlData } = supabase.storage
-                .from('book-covers')
-                .getPublicUrl(data.path);
-
-            onChange(urlData.publicUrl);
+            const url = await uploadImage(file);
+            setPreview(null);
+            onChange(url);
             toast.success("Image uploaded successfully");
         } catch (error: unknown) {
             console.error("Upload error:", error);
