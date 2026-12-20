@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input"
 import { Search, Loader2 } from "lucide-react"
 import { useRouter, useSearchParams } from "next/navigation"
 import { useEffect, useState, useTransition, useCallback } from "react"
+import { recordRecentSearch } from "@/lib/recent-searches"
 
 export function SearchHeader() {
     const router = useRouter()
@@ -14,7 +15,10 @@ export function SearchHeader() {
 
     // Update query state when URL changes (e.g., browser back/forward)
     useEffect(() => {
-        setQuery(searchParams.get("q") || "")
+        const urlQuery = searchParams.get("q") || ""
+        if (urlQuery.trim().length >= 2) recordRecentSearch(urlQuery)
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- mirror URL query into the controlled input on navigation
+        setQuery(urlQuery)
     }, [searchParams])
 
     // Debounced search - triggers after 300ms of no typing

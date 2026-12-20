@@ -5,6 +5,7 @@ import {
     varchar,
     integer,
     numeric,
+    real,
     boolean,
     timestamp,
     jsonb,
@@ -378,9 +379,53 @@ export const challengeParticipants = pgTable('challenge_participants', {
 // (scripts/import-catalog.ts). Powers the book picker / search /
 // recommendations in /api/boipoka — no external Boipoka server needed.
 // Refreshed by re-running the import (table is truncated first).
+export type CatalogOffer = {
+    store: string
+    price: number | null
+    regularPrice?: number | null
+    url?: string | null
+    priceFlag?: string | null
+}
+
+// Catalogue shared with BoiPoka AI's master SQLite (labelled + multi-store
+// offers). `normKey` is the stable upsert key so background refreshes update
+// rows in place without truncating the table. Packages and non-book goods are
+// excluded from search/recommendation; series volumes carry series metadata.
 export const catalogBooks = pgTable('catalog_books', {
-    id: uuid('id').defaultRandom().primaryKey(), title: text('title').notNull(), author: text('author'), publisher: text('publisher'), subject: text('subject'), price: integer('price'), imageUrl: text('image_url'), store: text('store'), url: text('url'), createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-}, (table) => [index('idx_catalog_books_title').on(table.title), index('idx_catalog_books_author').on(table.author)])
+    id: uuid('id').defaultRandom().primaryKey(),
+    title: text('title').notNull(),
+    author: text('author'),
+    publisher: text('publisher'),
+    subject: text('subject'),
+    price: integer('price'),
+    imageUrl: text('image_url'),
+    store: text('store'),
+    url: text('url'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    // Shared-catalogue enrichment (added by sync_neon.py)
+    normKey: text('norm_key').unique(),
+    category: text('category'),
+    priceBucket: text('price_bucket'),
+    authorNorm: text('author_norm'),
+    publisherNorm: text('publisher_norm'),
+    isSeries: boolean('is_series').default(false).notNull(),
+    seriesName: text('series_name'),
+    volumeNo: integer('volume_no'),
+    isPackage: boolean('is_package').default(false).notNull(),
+    isNonBook: boolean('is_non_book').default(false).notNull(),
+    priceFlag: text('price_flag').default('ok').notNull(),
+    offers: jsonb('offers').$type<CatalogOffer[]>().default([]).notNull(),
+    offerCount: integer('offer_count').default(0).notNull(),
+    priceMin: integer('price_min'),
+    priceMax: integer('price_max'),
+    priceDiscrepancyPct: real('price_discrepancy_pct'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+    index('idx_catalog_books_title').on(table.title),
+    index('idx_catalog_books_author').on(table.author),
+    index('idx_catalog_books_category').on(table.category),
+    index('idx_catalog_books_price_bucket').on(table.priceBucket),
+])
 
 // Self-hosted image uploads (covers, avatars) stored in Neon so no external
 // storage account or token is required. Images are compressed client-side

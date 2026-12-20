@@ -3,6 +3,61 @@ import Anthropic from '@anthropic-ai/sdk'
 import { db } from '@/lib/db'
 import { aiInsights, aiUsage } from '@/lib/db/schema'
 import { and, eq, gte, sql } from 'drizzle-orm'
+import { ollamaChat } from '@/lib/ollama'
+
+export interface LlmResult {
+    ok: boolean
+    text: string
+    provider: 'ollama' | 'anthropic' | 'none'
+    error?: string
+}
+
+/**
+ * Local-first LLM text generation: tries configured local Ollama and then
+ * optional Anthropic Claude. Never throws; callers use deterministic
+ * catalogue fallbacks when `ok` is false.
+ */
+export async function generateLlmText(
+    systemPrompt: string,
+    userPrompt: string,
+    maxTokens = 900,
+    temperature = 0.4,
+): Promise<LlmResult> {
+    const ollama = await ollamaChat(
+        [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+        ],
+        { maxTokens, temperature, timeoutMs: 10000 },
+    )
+    if (ollama.ok && ollama.text) {
+        return { ok: true, text: ollama.text, provider: 'ollama' }
+    }
+
+    if (process.env.ANTHROPIC_API_KEY) {
+        try {
+            const client = getAnthropicClient()
+            const response = await client.messages.create({
+                model: 'claude-3-5-haiku-20241022',
+                max_tokens: maxTokens,
+                system: systemPrompt,
+                messages: [{ role: 'user', content: userPrompt }],
+            })
+            const block = response.content.find((b) => b.type === 'text')
+            const text = block && block.type === 'text' ? block.text.trim() : ''
+            if (text) return { ok: true, text, provider: 'anthropic' }
+        } catch (error) {
+            return {
+                ok: false,
+                text: '',
+                provider: 'none',
+                error: error instanceof Error ? error.message : 'LLM call failed',
+            }
+        }
+    }
+
+    return { ok: false, text: '', provider: 'none', error: ollama.error || 'No LLM provider available' }
+}
 
 let anthropicClientInstance: Anthropic | null = null
 

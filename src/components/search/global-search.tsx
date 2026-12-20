@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input"
 import { Search } from "lucide-react"
 import { useRouter } from "next/navigation"
 import { useState } from "react"
+import { recordRecentSearch } from "@/lib/recent-searches"
 
 export function GlobalSearch() {
     const router = useRouter()
@@ -12,6 +13,7 @@ export function GlobalSearch() {
     const handleSearch = (e: React.FormEvent) => {
         e.preventDefault()
         if (query.trim()) {
+            recordRecentSearch(query)
             router.push(`/dashboard/search?q=${encodeURIComponent(query)}`)
         }
     }

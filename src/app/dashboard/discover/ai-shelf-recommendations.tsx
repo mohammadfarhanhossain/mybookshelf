@@ -6,8 +6,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { getAiShelfRecommendations, type ShelfRecommendationsData } from "@/app/actions/ai"
+import { getRecentSearches } from "@/lib/recent-searches"
 import { toast } from "sonner"
 import Link from "next/link"
+
+const PROVIDER_LABEL: Record<string, string> = {
+    ollama: "Ollama (local)",
+    anthropic: "Claude",
+    "catalogue-fallback": "Catalogue label match",
+}
 
 export function AiShelfRecommendationsSection() {
     const [loading, setLoading] = useState(false)
@@ -20,7 +27,8 @@ export function AiShelfRecommendationsSection() {
         setLoading(true)
         setError(null)
         try {
-            const result = await getAiShelfRecommendations(forceRefresh)
+            const recentSearches = getRecentSearches()
+            const result = await getAiShelfRecommendations(forceRefresh, recentSearches)
             if (result.success && result.data) {
                 setData(result.data)
                 setFromCache(!!result.fromCache)
@@ -29,8 +37,11 @@ export function AiShelfRecommendationsSection() {
                     toast.success("AI recommendations refreshed!")
                 }
             } else {
-                // Fallback to local BoiPoka AI Knowledge Graph when Claude/DB is not configured
-                const bpRes = await fetch("/api/boipoka?action=recommend&limit=6")
+                // Fallback to the shared master-catalogue recommender (local Ollama-first on the API route)
+                const prevParam = recentSearches.length
+                    ? `&previous=${encodeURIComponent(JSON.stringify(recentSearches))}`
+                    : ""
+                const bpRes = await fetch(`/api/boipoka?action=recommend&limit=6${prevParam}`)
                 const bpJson = await bpRes.json()
                 if (bpRes.ok && Array.isArray(bpJson?.recommendations) && bpJson.recommendations.length > 0) {
                     setData({
@@ -38,8 +49,23 @@ export function AiShelfRecommendationsSection() {
                             title: r.title,
                             author: r.author || "জনপ্রিয় লেখক",
                             reason: r.reason || `${r.store || "বুকশপ"} • ৳${r.price || ""}`,
-                            genre: r.subject || "বাংলা বই",
+                            genre: r.genre || r.subject || "বাংলা বই",
+                            publisher: r.publisher,
+                            price: r.price,
+                            priceBucket: r.price_bucket,
+                            store: r.store,
+                            image: r.image,
+                            isSeries: r.is_series,
+                            seriesName: r.series_name,
                         })),
+                        basedOn: [],
+                        llmProvider: "catalogue-fallback",
+                        filtersUsed: {
+                            categories: [],
+                            authors: [],
+                            priceBuckets: [],
+                            previousQueries: recentSearches,
+                        },
                     } as ShelfRecommendationsData)
                     setFromCache(false)
                     setError(null)
@@ -69,16 +95,21 @@ export function AiShelfRecommendationsSection() {
                             <Sparkles className="h-5 w-5" />
                         </div>
                         <div>
-                            <div className="flex items-center gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
                                 <CardTitle className="text-xl">AI Shelf Recommendations</CardTitle>
                                 {fromCache && (
                                     <Badge variant="secondary" className="text-xs">
                                         ⚡ Cached
                                     </Badge>
                                 )}
+                                {data?.llmProvider && PROVIDER_LABEL[data.llmProvider] && (
+                                    <Badge variant="outline" className="text-xs">
+                                        {PROVIDER_LABEL[data.llmProvider]}
+                                    </Badge>
+                                )}
                             </div>
                             <CardDescription>
-                                Tailored book picks curated by Claude based on your rated & completed books
+                                Grounded in the shared master catalogue (category, author, price, publisher, series &amp; your recent searches) with local Ollama AI
                             </CardDescription>
                         </div>
                     </div>
@@ -99,7 +130,7 @@ export function AiShelfRecommendationsSection() {
                     <div className="py-8 flex flex-col items-center justify-center space-y-2 text-center">
                         <RefreshCw className="h-6 w-6 animate-spin text-primary" />
                         <p className="text-sm text-muted-foreground animate-pulse">
-                            Claude is analyzing your bookshelf and crafting tailored recommendations...
+                            Analysing your bookshelf and the shared catalogue to craft tailored recommendations...
                         </p>
                     </div>
                 ) : error ? (
@@ -124,6 +155,16 @@ export function AiShelfRecommendationsSection() {
                                 ))}
                             </div>
                         )}
+                        {data.filtersUsed?.previousQueries && data.filtersUsed.previousQueries.length > 0 && (
+                            <div className="text-xs text-muted-foreground flex flex-wrap items-center gap-1.5 pb-1">
+                                <span>Recent searches:</span>
+                                {data.filtersUsed.previousQueries.map((q, i) => (
+                                    <Badge key={i} variant="secondary" className="text-xs font-normal">
+                                        {q}
+                                    </Badge>
+                                ))}
+                            </div>
+                        )}
 
                         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                             {data.recommendations.map((book, idx) => (
@@ -141,8 +182,15 @@ export function AiShelfRecommendationsSection() {
                                             )}
                                         </div>
                                         <div className="text-xs text-muted-foreground font-medium mb-1.5">
-                                            by {book.author}
+                                            {book.author}
+                                            {book.publisher ? ` • ${book.publisher}` : ""}
+                                            {book.price != null ? ` • ৳${book.price}` : ""}
                                         </div>
+                                        {book.isSeries && book.seriesName && (
+                                            <Badge variant="outline" className="text-[10px] mb-1.5 font-normal">
+                                                সিরিজ: {book.seriesName}
+                                            </Badge>
+                                        )}
                                         <p className="text-xs text-muted-foreground leading-relaxed">
                                             {book.reason}
                                         </p>

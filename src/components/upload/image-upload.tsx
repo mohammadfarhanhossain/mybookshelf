@@ -226,7 +226,7 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
     }
 
     return (
-        <div className="grid w-full grid-cols-1 gap-3 min-[360px]:grid-cols-2">
+        <div className="grid w-full grid-cols-2 items-stretch gap-2.5">
             <input
                 ref={fileInputRef}
                 type="file"
@@ -238,18 +238,18 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={isUploading}
-                className="flex min-h-[132px] w-full flex-col items-center justify-center gap-1.5 rounded-md border border-dashed bg-muted/10 px-3 py-4 text-center transition-colors hover:bg-muted/20 disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex h-full min-h-[140px] w-full min-w-0 flex-col items-center justify-center gap-1.5 overflow-hidden rounded-md border border-dashed bg-muted/10 px-2 py-3 text-center transition-colors hover:bg-muted/20 disabled:cursor-not-allowed disabled:opacity-60"
             >
                 {isUploading ? (
                     <>
-                        <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-                        <span className="text-sm text-muted-foreground">Uploading...</span>
+                        <Loader2 className="h-5 w-5 shrink-0 animate-spin text-muted-foreground" />
+                        <span className="text-xs leading-tight text-muted-foreground">Uploading...</span>
                     </>
                 ) : (
                     <>
-                        <Upload className="h-6 w-6 text-muted-foreground" />
-                        <span className="text-sm font-medium">Choose File</span>
-                        <span className="text-xs text-muted-foreground">Image (max 4MB)</span>
+                        <Upload className="h-5 w-5 shrink-0 text-muted-foreground" />
+                        <span className="text-sm font-medium leading-tight">Choose File</span>
+                        <span className="text-[11px] leading-tight text-muted-foreground">Image · max 4MB</span>
                     </>
                 )}
             </button>
@@ -263,11 +263,11 @@ export function ImageUpload({ value, onChange }: ImageUploadProps) {
                     <Button
                         variant="outline"
                         type="button"
-                        className="h-auto min-h-[132px] w-full flex-col gap-1.5 whitespace-normal px-3 py-4"
+                        className="flex h-full min-h-[140px] w-full min-w-0 flex-col items-center justify-center gap-1.5 overflow-hidden whitespace-normal rounded-md border-dashed bg-muted/10 px-2 py-3 hover:bg-muted/20"
                     >
-                        <Camera className="h-6 w-6 text-muted-foreground" />
-                        <span className="text-sm font-medium">Capture Photo</span>
-                        <span className="text-xs font-normal text-muted-foreground">Use camera</span>
+                        <Camera className="h-5 w-5 shrink-0 text-muted-foreground" />
+                        <span className="text-sm font-medium leading-tight">Capture</span>
+                        <span className="text-[11px] font-normal leading-tight text-muted-foreground">Use camera</span>
                     </Button>
                 </DialogTrigger>
                 <DialogContent>
